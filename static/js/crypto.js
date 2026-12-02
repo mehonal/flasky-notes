@@ -294,10 +294,15 @@
 
     // ======== Session Storage (per-tab symmetric key) ========
 
-    async function storeSymmetricKey(symKey) {
+    var PERSISTED_KEY_NAME = 'flasky_sym_key_persisted';
+
+    async function storeSymmetricKey(symKey, persist) {
         var raw = await crypto.subtle.exportKey('raw', symKey);
         var b64 = bufToBase64(raw);
         sessionStorage.setItem('flasky_sym_key', b64);
+        if (persist) {
+            localStorage.setItem(PERSISTED_KEY_NAME, b64);
+        }
         // Notify other tabs
         try {
             var bc = new BroadcastChannel('flasky-e2ee');
@@ -308,6 +313,12 @@
 
     async function loadSymmetricKey() {
         var b64 = sessionStorage.getItem('flasky_sym_key');
+        if (!b64) {
+            // Fall back to the optionally persisted (localStorage) copy, if
+            // the user enabled "remember decryption key on this device".
+            b64 = localStorage.getItem(PERSISTED_KEY_NAME);
+            if (b64) sessionStorage.setItem('flasky_sym_key', b64);
+        }
         if (!b64) return null;
         var raw = base64ToBuf(b64);
         return crypto.subtle.importKey(
@@ -319,6 +330,32 @@
     }
 
     function clearSymmetricKey() {
+        sessionStorage.removeItem('flasky_sym_key');
+    }
+
+    /**
+     * Persist the current session symmetric key to localStorage, so the vault
+     * unlocks without re-entering the password on this device.
+     * Returns true if a key was available to persist.
+     */
+    function persistSymmetricKey() {
+        var b64 = sessionStorage.getItem('flasky_sym_key');
+        if (!b64) return false;
+        localStorage.setItem(PERSISTED_KEY_NAME, b64);
+        return true;
+    }
+
+    function isSymmetricKeyPersisted() {
+        return localStorage.getItem(PERSISTED_KEY_NAME) !== null;
+    }
+
+    /**
+     * Remove the persisted key from localStorage entirely (the storage entry
+     * is deleted, leaving no value behind) and drop the per-tab session copy,
+     * so nothing remains on this device after the current page is closed.
+     */
+    function clearPersistedSymmetricKey() {
+        localStorage.removeItem(PERSISTED_KEY_NAME);
         sessionStorage.removeItem('flasky_sym_key');
     }
 
@@ -364,6 +401,9 @@
         storeSymmetricKey: storeSymmetricKey,
         loadSymmetricKey: loadSymmetricKey,
         clearSymmetricKey: clearSymmetricKey,
+        persistSymmetricKey: persistSymmetricKey,
+        isSymmetricKeyPersisted: isSymmetricKeyPersisted,
+        clearPersistedSymmetricKey: clearPersistedSymmetricKey,
         bufToHex: bufToHex,
         hexToBuf: hexToBuf,
         bufToBase64: bufToBase64,

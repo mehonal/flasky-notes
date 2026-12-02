@@ -431,6 +431,48 @@
         if (changePwBtn) bind(changePwBtn, 'click', changeEncryptionPassword);
         if (regenBtn) bind(regenBtn, 'click', regenerateRecoveryKey);
 
+        // ============ Remember decryption key on this device ============
+        var rememberKeyBtn = document.getElementById('remember-key-btn');
+        var clearRememberKeyBtn = document.getElementById('clear-remember-key-btn');
+
+        function updateRememberKeyUI() {
+            var badge = document.getElementById('remember-key-badge');
+            if (!badge) return;
+            var persisted = FlaskyCrypto.isSymmetricKeyPersisted();
+            badge.textContent = persisted ? 'Stored' : 'Not Stored';
+            badge.className = 'badge ' + (persisted ? 'badge-success' : 'badge-danger');
+            if (clearRememberKeyBtn) clearRememberKeyBtn.style.display = persisted ? '' : 'none';
+            if (rememberKeyBtn) rememberKeyBtn.textContent = persisted ? 'Update Stored Key' : 'Store Key';
+        }
+
+        async function storeRememberKey() {
+            var statusEl = document.getElementById('remember-key-status');
+            var symKey = await FlaskyCrypto.loadSymmetricKey();
+            if (!symKey) {
+                statusEl.innerHTML = '<span style="color:var(--red)">Decryption key not loaded. Please unlock your vault first.</span>';
+                return;
+            }
+            if (FlaskyCrypto.persistSymmetricKey()) {
+                updateRememberKeyUI();
+                statusEl.innerHTML = '<span style="color:var(--green)">Decryption key stored on this device.</span>';
+                showToast('Decryption key stored on this device.');
+            } else {
+                statusEl.innerHTML = '<span style="color:var(--red)">Could not store the key. Please unlock your vault first.</span>';
+            }
+        }
+
+        function clearRememberKey() {
+            var statusEl = document.getElementById('remember-key-status');
+            FlaskyCrypto.clearPersistedSymmetricKey();
+            updateRememberKeyUI();
+            statusEl.innerHTML = '<span style="color:var(--text-muted)">Stored key removed. Nothing remains on this device.</span>';
+            showToast('Stored decryption key cleared.');
+        }
+
+        if (rememberKeyBtn) bind(rememberKeyBtn, 'click', storeRememberKey);
+        if (clearRememberKeyBtn) bind(clearRememberKeyBtn, 'click', clearRememberKey);
+        updateRememberKeyUI();
+
         // ============ Daily notes dropdowns + preview ============
         var tzForPreview = (typeof window._pageData !== 'undefined' && window._pageData.timezone) ? window._pageData.timezone : null;
 

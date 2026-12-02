@@ -9,6 +9,10 @@
       <input type="password" class="auth-input" id="unlock-password" placeholder="Password..." autocomplete="current-password" autofocus required>
     </div>
 
+    <label class="auth-remember">
+      <input type="checkbox" id="unlock-remember"> Remember decryption key on this device
+    </label>
+
     {% if password_hint %}
     <p class="auth-hint">Hint: {{ password_hint }}</p>
     {% endif %}
@@ -28,6 +32,10 @@
     var errorEl = document.getElementById('unlock-error');
     var statusEl = document.getElementById('unlock-status');
     var btn = document.getElementById('unlock-btn');
+    var rememberEl = document.getElementById('unlock-remember');
+    if (rememberEl && typeof FlaskyCrypto.isSymmetricKeyPersisted === 'function') {
+        rememberEl.checked = FlaskyCrypto.isSymmetricKeyPersisted();
+    }
     var encSymKey = {{ encrypted_sym_key|tojson }};
     var keySalt = {{ key_salt|tojson }};
 
@@ -44,7 +52,7 @@
             var keys = await FlaskyCrypto.deriveKeys(password, keySalt);
             statusEl.textContent = 'Unwrapping key...';
             var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
-            await FlaskyCrypto.storeSymmetricKey(symKey);
+            await FlaskyCrypto.storeSymmetricKey(symKey, rememberEl && rememberEl.checked);
 
             // Redirect back to original page (validate to prevent open redirect)
             var params = new URLSearchParams(window.location.search);

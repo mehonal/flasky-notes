@@ -15,6 +15,10 @@
     <input type="password" class="auth-input" id="login-password" name="password" placeholder="Password..." autocomplete="current-password" required>
   </div>
 
+  <label class="auth-remember">
+    <input type="checkbox" id="login-remember"> Remember decryption key on this device
+  </label>
+
   <div id="login-error" class="auth-error"></div>
   <div id="login-status" class="auth-status">Deriving keys...</div>
 
@@ -49,6 +53,10 @@
     var errorEl = document.getElementById('login-error');
     var statusEl = document.getElementById('login-status');
     var btn = document.getElementById('login-btn');
+    var rememberEl = document.getElementById('login-remember');
+    if (rememberEl && typeof FlaskyCrypto.isSymmetricKeyPersisted === 'function') {
+        rememberEl.checked = FlaskyCrypto.isSymmetricKeyPersisted();
+    }
 
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -88,7 +96,8 @@
                 if (data.encrypted_sym_key) {
                     statusEl.textContent = 'Unlocking vault...';
                     var symKey = await FlaskyCrypto.unwrapSymmetricKey(data.encrypted_sym_key, keys.kek);
-                    await FlaskyCrypto.storeSymmetricKey(symKey);
+                    var remember = document.getElementById('login-remember');
+                    await FlaskyCrypto.storeSymmetricKey(symKey, remember && remember.checked);
                 }
                 window.location.href = '/notes';
                 return;

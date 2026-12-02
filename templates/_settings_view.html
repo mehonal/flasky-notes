@@ -801,6 +801,17 @@
                             <span class="list-item-sub">Version {{ g.user.encryption_version }}</span>
                         </div>
 
+                        <div class="sub-label">Remember decryption key on this device</div>
+                        <div style="padding: 0 16px;">
+                            <p class="list-item-sub" style="margin-bottom:8px;">Optionally store your decryption key in this browser's local storage, so you don't have to re-enter your password to unlock your vault here. Anyone with access to this browser profile could decrypt your notes.</p>
+                            <div class="setting-row" style="margin-bottom:8px;">
+                                <span class="setting-label"><span class="badge" id="remember-key-badge">Checking...</span></span>
+                                <button class="btn-sm primary" id="remember-key-btn" type="button">Store Key</button>
+                            </div>
+                            <button class="btn-sm danger" id="clear-remember-key-btn" type="button">Clear Stored Key</button>
+                            <div id="remember-key-status" style="margin-top:8px; font-size:12px;"></div>
+                        </div>
+
                         <div class="sub-label">Change password</div>
                         <div id="change-pw-form" style="padding: 0 16px;">
                             <input type="password" id="current-password" class="setting-input password" placeholder="Current password" style="margin-bottom:6px;">

@@ -26,6 +26,10 @@
         var errorEl = root.querySelector('#unlock-error');
         var statusEl = root.querySelector('#unlock-status');
         var btn = root.querySelector('#unlock-btn');
+        var rememberEl = root.querySelector('#unlock-remember');
+        if (rememberEl && typeof FlaskyCrypto.isSymmetricKeyPersisted === 'function') {
+            rememberEl.checked = FlaskyCrypto.isSymmetricKeyPersisted();
+        }
 
         _submitHandler = async function (e) {
             e.preventDefault();
@@ -35,12 +39,13 @@
             btn.disabled = true;
 
             var password = root.querySelector('#unlock-password').value;
+            var remember = rememberEl ? rememberEl.checked : false;
 
             try {
                 var keys = await FlaskyCrypto.deriveKeys(password, keySalt);
                 statusEl.textContent = 'Unwrapping key...';
                 var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
-                await FlaskyCrypto.storeSymmetricKey(symKey);
+                await FlaskyCrypto.storeSymmetricKey(symKey, remember);
 
                 statusEl.textContent = 'Unlocking...';
                 _closeAndReinit();

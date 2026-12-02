@@ -121,6 +121,19 @@ body.app-view-open {
 .unlock-input:focus { border-color: var(--accent, #3b82f6); }
 [data-theme="dark"] .unlock-input { background: var(--bg-secondary); border-color: var(--border); color: #e6e6e6; }
 
+.unlock-remember {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: var(--text-muted, #6b7280);
+    margin: 0 0 0.5rem;
+    cursor: pointer;
+    user-select: none;
+}
+.unlock-remember input { cursor: pointer; }
+[data-theme="dark"] .unlock-remember { color: #9ca3af; }
+
 .unlock-error {
     color: #ef4444;
     font-size: 0.85rem;

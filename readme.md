@@ -12,6 +12,8 @@ Every user is encrypted. There is no non-encrypted mode. The server is a ciphert
 
 **Key hierarchy:** password → PBKDF2 (600k iterations, SHA-256, salt=username) → master key → HKDF → `auth_key` (bcrypt-hashed server-side) + `KEK` (wraps the symmetric key). The symmetric key is AES-256-GCM. A recovery key wraps the same symmetric key as an escape hatch if the password is lost.
 
+By default the decrypted symmetric key only lives in the tab's `sessionStorage` and you re-enter your password after a reload. Optionally, you can check **Remember decryption key on this device** (login/unlock screens, or Settings → Encryption) to store it in `localStorage` so the vault unlocks without your password on that device. **Clear Stored Key** in Settings → Encryption deletes the stored entry completely — nothing is left behind on the device.
+
 Ciphertext format: `base64(0x01 || IV[12] || ciphertext || GCM-tag[16])`.
 
 # Features
