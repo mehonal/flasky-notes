@@ -97,7 +97,12 @@
                     statusEl.textContent = 'Unlocking vault...';
                     var symKey = await FlaskyCrypto.unwrapSymmetricKey(data.encrypted_sym_key, keys.kek);
                     var remember = document.getElementById('login-remember');
-                    await FlaskyCrypto.storeSymmetricKey(symKey, remember && remember.checked);
+                    var persist = remember && remember.checked;
+                    await FlaskyCrypto.storeSymmetricKey(symKey, persist);
+                    // Unchecked means "don't remember on this device": remove any
+                    // previously stored key entirely so a stale key from another
+                    // account can never be loaded in this browser.
+                    if (!persist) FlaskyCrypto.clearPersistedSymmetricKey();
                 }
                 window.location.href = '/notes';
                 return;

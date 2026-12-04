@@ -46,6 +46,10 @@
                 statusEl.textContent = 'Unwrapping key...';
                 var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
                 await FlaskyCrypto.storeSymmetricKey(symKey, remember);
+                // Apply the chosen state: unchecked means "don't remember",
+                // so any previously stored key for this browser is removed
+                // entirely (it could belong to a different account).
+                if (!remember) FlaskyCrypto.clearPersistedSymmetricKey();
 
                 statusEl.textContent = 'Unlocking...';
                 _closeAndReinit();

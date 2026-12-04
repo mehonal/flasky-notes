@@ -52,7 +52,9 @@
             var keys = await FlaskyCrypto.deriveKeys(password, keySalt);
             statusEl.textContent = 'Unwrapping key...';
             var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
-            await FlaskyCrypto.storeSymmetricKey(symKey, rememberEl && rememberEl.checked);
+            var persist = rememberEl && rememberEl.checked;
+            await FlaskyCrypto.storeSymmetricKey(symKey, persist);
+            if (!persist) FlaskyCrypto.clearPersistedSymmetricKey();
 
             // Redirect back to original page (validate to prevent open redirect)
             var params = new URLSearchParams(window.location.search);

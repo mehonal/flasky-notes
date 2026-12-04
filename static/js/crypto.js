@@ -351,12 +351,12 @@
 
     /**
      * Remove the persisted key from localStorage entirely (the storage entry
-     * is deleted, leaving no value behind) and drop the per-tab session copy,
-     * so nothing remains on this device after the current page is closed.
+     * is deleted, leaving no value behind on this device). The per-tab
+     * sessionStorage copy is untouched, so the current tab keeps behaving
+     * exactly as before this feature existed until it is closed.
      */
     function clearPersistedSymmetricKey() {
         localStorage.removeItem(PERSISTED_KEY_NAME);
-        sessionStorage.removeItem('flasky_sym_key');
     }
 
     // ======== BroadcastChannel listener for multi-tab key sharing ========
