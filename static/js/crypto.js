@@ -294,14 +294,12 @@
 
     // ======== Session Storage (per-tab symmetric key) ========
 
-    var PERSISTED_KEY_NAME = 'flasky_sym_key_persisted';
-
     async function storeSymmetricKey(symKey, persist) {
         var raw = await crypto.subtle.exportKey('raw', symKey);
         var b64 = bufToBase64(raw);
         sessionStorage.setItem('flasky_sym_key', b64);
         if (persist) {
-            localStorage.setItem(PERSISTED_KEY_NAME, b64);
+            await persistSymmetricKey();
         }
         // Notify other tabs
         try {
@@ -314,12 +312,15 @@
     async function loadSymmetricKey() {
         var b64 = sessionStorage.getItem('flasky_sym_key');
         if (!b64) {
-            // Fall back to the optionally persisted (localStorage) copy, if
-            // the user enabled "remember decryption key on this device".
-            b64 = localStorage.getItem(PERSISTED_KEY_NAME);
-            if (b64) sessionStorage.setItem('flasky_sym_key', b64);
+            // Fall back to the optionally persisted copy ("remember decryption
+            // key on this device"). A PIN-protected record is NOT loaded here —
+            // it needs the PIN (see unlockWithPin).
+            var record = await _getPersistedRecord();
+            if (record && record.type === 'plain' && record.key) {
+                return record.key;
+            }
+            return null;
         }
-        if (!b64) return null;
         var raw = base64ToBuf(b64);
         return crypto.subtle.importKey(
             'raw', raw,
@@ -333,30 +334,190 @@
         sessionStorage.removeItem('flasky_sym_key');
     }
 
+    // ======== Optional persisted key ("remember this device") ========
+    //
+    // The persisted copy lives in IndexedDB, never localStorage:
+    //  - without a PIN it is a non-extractable CryptoKey handle — raw key
+    //    bytes are never written to disk and page JS can never export them
+    //  - with a PIN the raw key is wrapped (PBKDF2-SHA-256 600k iterations
+    //    -> AES-GCM) and only the wrapped blob is stored
+
+    var PERSIST_DB_NAME = 'flasky-e2ee';
+    var PERSIST_STORE = 'keys';
+    var PERSIST_RECORD_ID = 'primary';
+    var LEGACY_PERSIST_KEY = 'flasky_sym_key_persisted'; // pre-IDB beta format
+
+    function _idbOpen() {
+        return new Promise(function (resolve, reject) {
+            var req = indexedDB.open(PERSIST_DB_NAME, 1);
+            req.onupgradeneeded = function (e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains(PERSIST_STORE)) {
+                    db.createObjectStore(PERSIST_STORE);
+                }
+            };
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
+        });
+    }
+
+    async function _idbOp(mode, op) {
+        var db = await _idbOpen();
+        return new Promise(function (resolve, reject) {
+            var tx = db.transaction(PERSIST_STORE, mode);
+            var req = op(tx.objectStore(PERSIST_STORE));
+            tx.oncomplete = function () { db.close(); resolve(req.result); };
+            tx.onerror = function () { db.close(); reject(tx.error); };
+            tx.onabort = function () { db.close(); reject(tx.error); };
+        });
+    }
+
+    async function _getPersistedRecord() {
+        try {
+            var record = await _idbOp('readonly', function (store) {
+                return store.get(PERSIST_RECORD_ID);
+            });
+        } catch (e) {
+            return null;
+        }
+        if (record) return record;
+        // Migrate the legacy localStorage copy (earlier beta of this feature)
+        // to the hardened IDB format, then delete it.
+        var legacy = null;
+        try { legacy = localStorage.getItem(LEGACY_PERSIST_KEY); } catch (e) { /* */ }
+        if (!legacy) return null;
+        try {
+            var key = await _importNonExtractable(base64ToBuf(legacy));
+            var migrated = { v: 1, type: 'plain', key: key };
+            await _idbOp('readwrite', function (store) {
+                return store.put(migrated, PERSIST_RECORD_ID);
+            });
+            record = migrated;
+        } catch (e) {
+            return null;
+        }
+        try { localStorage.removeItem(LEGACY_PERSIST_KEY); } catch (e) { /* */ }
+        return record;
+    }
+
+    async function _importNonExtractable(raw) {
+        return crypto.subtle.importKey(
+            'raw', raw,
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['encrypt', 'decrypt']
+        );
+    }
+
+    async function _derivePinKek(pin, saltBytes, iterations) {
+        var passwordKey = await crypto.subtle.importKey(
+            'raw', strToUtf8(pin), 'PBKDF2', false, ['deriveKey']
+        );
+        return crypto.subtle.deriveKey(
+            { name: 'PBKDF2', salt: saltBytes, iterations: iterations, hash: 'SHA-256' },
+            passwordKey,
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['encrypt', 'decrypt']
+        );
+    }
+
     /**
-     * Persist the current session symmetric key to localStorage, so the vault
-     * unlocks without re-entering the password on this device.
-     * Returns true if a key was available to persist.
+     * Persist the current session symmetric key so the vault unlocks without
+     * re-entering the password on this device.
+     * @param {string} [pin] - optional PIN; when set, the key is wrapped with
+     *   a PBKDF2-derived key and only the encrypted blob is stored.
+     * Returns 'plain', 'pin', or false if no key was available to persist.
      */
-    function persistSymmetricKey() {
+    async function persistSymmetricKey(pin) {
         var b64 = sessionStorage.getItem('flasky_sym_key');
         if (!b64) return false;
-        localStorage.setItem(PERSISTED_KEY_NAME, b64);
-        return true;
-    }
-
-    function isSymmetricKeyPersisted() {
-        return localStorage.getItem(PERSISTED_KEY_NAME) !== null;
+        var raw = base64ToBuf(b64);
+        var record;
+        if (pin) {
+            var salt = crypto.getRandomValues(new Uint8Array(16));
+            var iv = crypto.getRandomValues(new Uint8Array(12));
+            var kek = await _derivePinKek(pin, salt, PBKDF2_ITERATIONS);
+            var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, kek, raw);
+            record = {
+                v: 1, type: 'pin',
+                ct: bufToBase64(ct), iv: bufToBase64(iv),
+                salt: bufToBase64(salt), iters: PBKDF2_ITERATIONS
+            };
+        } else {
+            record = { v: 1, type: 'plain', key: await _importNonExtractable(raw) };
+        }
+        try {
+            await _idbOp('readwrite', function (store) {
+                return store.put(record, PERSIST_RECORD_ID);
+            });
+        } catch (e) {
+            return false;
+        }
+        try { localStorage.removeItem(LEGACY_PERSIST_KEY); } catch (e) { /* */ }
+        return pin ? 'pin' : 'plain';
     }
 
     /**
-     * Remove the persisted key from localStorage entirely (the storage entry
-     * is deleted, leaving no value behind on this device). The per-tab
-     * sessionStorage copy is untouched, so the current tab keeps behaving
-     * exactly as before this feature existed until it is closed.
+     * 'plain' | 'pin' | null — how (and whether) the key is persisted here.
      */
-    function clearPersistedSymmetricKey() {
-        localStorage.removeItem(PERSISTED_KEY_NAME);
+    async function getPersistedKeyType() {
+        var record = await _getPersistedRecord();
+        return record ? record.type : null;
+    }
+
+    async function isSymmetricKeyPersisted() {
+        return (await getPersistedKeyType()) !== null;
+    }
+
+    /**
+     * Unlock the vault with the PIN protecting the persisted key.
+     * Returns the symmetric key, or null on wrong PIN / no PIN record.
+     */
+    async function unlockWithPin(pin) {
+        var record = await _getPersistedRecord();
+        if (!record || record.type !== 'pin') return null;
+        var kek;
+        try {
+            kek = await _derivePinKek(pin, new Uint8Array(base64ToBuf(record.salt)), record.iters);
+        } catch (e) {
+            return null;
+        }
+        var raw;
+        try {
+            raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: base64ToBuf(record.iv) }, kek, base64ToBuf(record.ct));
+        } catch (e) {
+            return null; // wrong PIN (GCM auth failure)
+        }
+        var key = await crypto.subtle.importKey(
+            'raw', raw,
+            { name: 'AES-GCM', length: 256 },
+            true,
+            ['encrypt', 'decrypt']
+        );
+        var b64 = bufToBase64(raw);
+        sessionStorage.setItem('flasky_sym_key', b64);
+        try {
+            var bc = new BroadcastChannel('flasky-e2ee');
+            bc.postMessage({ type: 'key-share', key: b64 });
+            bc.close();
+        } catch (e) { /* BroadcastChannel not supported */ }
+        return key;
+    }
+
+    /**
+     * Remove the persisted key entirely (the IndexedDB record is deleted,
+     * leaving no value behind on this device). The per-tab sessionStorage
+     * copy is untouched, so the current tab keeps behaving exactly as before
+     * this feature existed until it is closed.
+     */
+    async function clearPersistedSymmetricKey() {
+        try {
+            await _idbOp('readwrite', function (store) {
+                return store.delete(PERSIST_RECORD_ID);
+            });
+        } catch (e) { /* IDB unavailable */ }
+        try { localStorage.removeItem(LEGACY_PERSIST_KEY); } catch (e) { /* */ }
     }
 
     // ======== BroadcastChannel listener for multi-tab key sharing ========
@@ -402,7 +563,9 @@
         loadSymmetricKey: loadSymmetricKey,
         clearSymmetricKey: clearSymmetricKey,
         persistSymmetricKey: persistSymmetricKey,
+        getPersistedKeyType: getPersistedKeyType,
         isSymmetricKeyPersisted: isSymmetricKeyPersisted,
+        unlockWithPin: unlockWithPin,
         clearPersistedSymmetricKey: clearPersistedSymmetricKey,
         bufToHex: bufToHex,
         hexToBuf: hexToBuf,

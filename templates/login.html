@@ -54,8 +54,12 @@
     var statusEl = document.getElementById('login-status');
     var btn = document.getElementById('login-btn');
     var rememberEl = document.getElementById('login-remember');
-    if (rememberEl && typeof FlaskyCrypto.isSymmetricKeyPersisted === 'function') {
-        rememberEl.checked = FlaskyCrypto.isSymmetricKeyPersisted();
+    // Default to checked only for a plain stored key; a PIN-protected
+    // record must not be silently downgraded by a checked box.
+    if (rememberEl && typeof FlaskyCrypto.getPersistedKeyType === 'function') {
+        FlaskyCrypto.getPersistedKeyType().then(function (type) {
+            rememberEl.checked = type === 'plain';
+        });
     }
 
     form.addEventListener('submit', async function(e) {

@@ -433,43 +433,57 @@
 
         // ============ Remember decryption key on this device ============
         var rememberKeyBtn = document.getElementById('remember-key-btn');
+        var rememberKeyPinBtn = document.getElementById('remember-key-pin-btn');
         var clearRememberKeyBtn = document.getElementById('clear-remember-key-btn');
 
         function updateRememberKeyUI() {
             var badge = document.getElementById('remember-key-badge');
             if (!badge) return;
-            var persisted = FlaskyCrypto.isSymmetricKeyPersisted();
-            badge.textContent = persisted ? 'Stored' : 'Not Stored';
-            badge.className = 'badge ' + (persisted ? 'badge-success' : 'badge-danger');
-            if (clearRememberKeyBtn) clearRememberKeyBtn.style.display = persisted ? '' : 'none';
-            if (rememberKeyBtn) rememberKeyBtn.textContent = persisted ? 'Update Stored Key' : 'Store Key';
+            FlaskyCrypto.getPersistedKeyType().then(function (type) {
+                var label = type === 'pin' ? 'Stored (PIN-protected)'
+                    : type === 'plain' ? 'Stored' : 'Not Stored';
+                badge.textContent = label;
+                badge.className = 'badge ' + (type ? 'badge-success' : 'badge-danger');
+                if (clearRememberKeyBtn) clearRememberKeyBtn.style.display = type ? '' : 'none';
+                if (rememberKeyBtn) rememberKeyBtn.textContent = type ? 'Update Stored Key' : 'Store Key';
+            });
         }
 
-        async function storeRememberKey() {
+        async function storeRememberKey(pin) {
             var statusEl = document.getElementById('remember-key-status');
-            var symKey = await FlaskyCrypto.loadSymmetricKey();
-            if (!symKey) {
-                statusEl.innerHTML = '<span style="color:var(--red)">Decryption key not loaded. Please unlock your vault first.</span>';
+            if (pin && pin.length < 4) {
+                statusEl.innerHTML = '<span style="color:var(--red)">PIN must be at least 4 characters.</span>';
                 return;
             }
-            if (FlaskyCrypto.persistSymmetricKey()) {
+            var result = await FlaskyCrypto.persistSymmetricKey(pin || undefined);
+            if (result === 'pin') {
+                updateRememberKeyUI();
+                statusEl.innerHTML = '<span style="color:var(--green)">Key stored, wrapped with your PIN.</span>';
+                showToast('Decryption key stored on this device (PIN-protected).');
+            } else if (result === 'plain') {
                 updateRememberKeyUI();
                 statusEl.innerHTML = '<span style="color:var(--green)">Decryption key stored on this device.</span>';
                 showToast('Decryption key stored on this device.');
             } else {
-                statusEl.innerHTML = '<span style="color:var(--red)">Could not store the key. Please unlock your vault first.</span>';
+                statusEl.innerHTML = '<span style="color:var(--red)">Could not store the key. Unlock your vault in this tab first (open the unlock screen and enter your password).</span>';
             }
+            var pinInput = document.getElementById('remember-key-pin');
+            if (pinInput) pinInput.value = '';
         }
 
-        function clearRememberKey() {
+        async function clearRememberKey() {
             var statusEl = document.getElementById('remember-key-status');
-            FlaskyCrypto.clearPersistedSymmetricKey();
+            await FlaskyCrypto.clearPersistedSymmetricKey();
             updateRememberKeyUI();
             statusEl.innerHTML = '<span style="color:var(--text-muted)">Stored key removed. Nothing remains on this device.</span>';
             showToast('Stored decryption key cleared.');
         }
 
-        if (rememberKeyBtn) bind(rememberKeyBtn, 'click', storeRememberKey);
+        if (rememberKeyBtn) bind(rememberKeyBtn, 'click', function () { storeRememberKey(); });
+        if (rememberKeyPinBtn) bind(rememberKeyPinBtn, 'click', function () {
+            var pinInput = document.getElementById('remember-key-pin');
+            storeRememberKey(pinInput ? pinInput.value : '');
+        });
         if (clearRememberKeyBtn) bind(clearRememberKeyBtn, 'click', clearRememberKey);
         updateRememberKeyUI();
 
