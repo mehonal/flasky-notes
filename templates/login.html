@@ -102,12 +102,15 @@
                     var symKey = await FlaskyCrypto.unwrapSymmetricKey(data.encrypted_sym_key, keys.kek);
                     var remember = document.getElementById('login-remember');
                     var persist = remember && remember.checked;
+                    // Bind any stored key to this account.
+                    FlaskyCrypto.setSessionUsername(username);
                     await FlaskyCrypto.storeSymmetricKey(symKey, persist);
-                    // Unchecked means "don't remember on this device": remove any
-                    // previously stored key entirely so a stale key from another
-                    // account can never be loaded in this browser.
-                    if (!persist) FlaskyCrypto.clearPersistedSymmetricKey();
                 }
+                // Unchecked means "don't remember on this device": remove any
+                // previously stored key entirely so a stale key from another
+                // account can never be loaded in this browser. Awaited BEFORE
+                // navigating — the redirect would abort the async IDB delete.
+                if (!persist) await FlaskyCrypto.clearPersistedSymmetricKey();
                 window.location.href = '/notes';
                 return;
             }
@@ -207,6 +210,7 @@ async function doRecovery() {
         });
         var result = await resp.json();
         if (result.success) {
+            FlaskyCrypto.setSessionUsername(username);
             await FlaskyCrypto.storeSymmetricKey(symKey);
             alert('Account recovered! Your new recovery key is:\n\n' + newRecovery.displayString + '\n\nSave this somewhere safe!');
             window.location.href = '/notes';

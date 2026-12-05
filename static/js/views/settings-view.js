@@ -413,6 +413,14 @@
             try {
                 var symKey = await FlaskyCrypto.loadSymmetricKey();
                 if (!symKey) { showToast('Encryption key not loaded. Please unlock first.', 'danger'); return; }
+                // Wrapping the key needs an exportable copy. When the session
+                // key came from the persisted non-extractable handle there is
+                // none — force a password/PIN unlock in this tab first.
+                if (typeof FlaskyCrypto.sessionKeyIsExportable === 'function'
+                    && !FlaskyCrypto.sessionKeyIsExportable()) {
+                    showToast('Re-enter your password in this tab (or unlock with your PIN) before regenerating the recovery key.', 'danger');
+                    return;
+                }
                 var recovery = await FlaskyCrypto.generateRecoveryKey();
                 var wrappedKey = await FlaskyCrypto.wrapSymmetricKey(symKey, recovery.cryptoKey);
                 var recoveryHash = await FlaskyCrypto.recoveryKeyHash(recovery.keyBytes);
@@ -443,7 +451,8 @@
                 var label = type === 'pin' ? 'Stored (PIN-protected)'
                     : type === 'plain' ? 'Stored' : 'Not Stored';
                 badge.textContent = label;
-                badge.className = 'badge ' + (type ? 'badge-success' : 'badge-danger');
+                // Not Stored is the normal default state, not an error.
+                badge.className = 'badge ' + (type ? 'badge-success' : 'badge');
                 if (clearRememberKeyBtn) clearRememberKeyBtn.style.display = type ? '' : 'none';
                 if (rememberKeyBtn) rememberKeyBtn.textContent = type ? 'Update Stored Key' : 'Store Key';
             });

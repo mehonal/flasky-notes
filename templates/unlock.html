@@ -95,6 +95,7 @@
     }
     var encSymKey = {{ encrypted_sym_key|tojson }};
     var keySalt = {{ key_salt|tojson }};
+    var unlockUsername = {{ username|tojson }};
 
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -111,8 +112,22 @@
             var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
             var persist = rememberEl && rememberEl.checked;
             var pin = pinInput ? pinInput.value : '';
+            if (persist && pin && pin.length < 4) {
+                errorEl.textContent = 'PIN must be at least 4 characters.';
+                errorEl.style.display = 'block';
+                statusEl.style.display = 'none';
+                btn.disabled = false;
+                return;
+            }
+            FlaskyCrypto.setSessionUsername(unlockUsername);
             await FlaskyCrypto.storeSymmetricKey(symKey, persist && !pin);
-            if (persist && pin) await FlaskyCrypto.persistSymmetricKey(pin);
+            if (persist && pin) {
+                var stored = await FlaskyCrypto.persistSymmetricKey(pin) !== false;
+                if (!stored) {
+                    errorEl.textContent = 'Unlocked, but the key could not be stored on this device.';
+                    errorEl.style.display = 'block';
+                }
+            }
             if (!persist) await FlaskyCrypto.clearPersistedSymmetricKey();
 
             // Redirect back to original page (validate to prevent open redirect)

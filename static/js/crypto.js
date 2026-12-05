@@ -295,6 +295,7 @@
     // ======== Session Storage (per-tab symmetric key) ========
 
     async function storeSymmetricKey(symKey, persist) {
+        _lastKeyFromPersistedFallback = false;
         var raw = await crypto.subtle.exportKey('raw', symKey);
         var b64 = bufToBase64(raw);
         sessionStorage.setItem('flasky_sym_key', b64);
@@ -314,13 +315,18 @@
         if (!b64) {
             // Fall back to the optionally persisted copy ("remember decryption
             // key on this device"). A PIN-protected record is NOT loaded here —
-            // it needs the PIN (see unlockWithPin).
+            // it needs the PIN (see unlockWithPin). A record stored for a
+            // different account is never used.
+            _lastKeyFromPersistedFallback = false;
             var record = await _getPersistedRecord();
-            if (record && record.type === 'plain' && record.key) {
+            if (record && record.type === 'plain' && record.key
+                && _persistedOwnerMatches(record)) {
+                _lastKeyFromPersistedFallback = true;
                 return record.key;
             }
             return null;
         }
+        _lastKeyFromPersistedFallback = false;
         var raw = base64ToBuf(b64);
         return crypto.subtle.importKey(
             'raw', raw,
@@ -346,6 +352,39 @@
     var PERSIST_STORE = 'keys';
     var PERSIST_RECORD_ID = 'primary';
     var LEGACY_PERSIST_KEY = 'flasky_sym_key_persisted'; // pre-IDB beta format
+    // Last-logged-in username (localStorage, not a secret). Persisted key
+    // records carry the owning username and are never used for another
+    // account, so a shared browser cannot load a stale cross-account key.
+    var LAST_USER_KEY = 'flasky_last_user';
+    // True when the key returned by the last loadSymmetricKey() came from the
+    // persisted non-extractable handle (no extractable copy exists in this
+    // tab, so wrapKey/exportKey-based operations are impossible).
+    var _lastKeyFromPersistedFallback = false;
+
+    function setSessionUsername(username) {
+        if (!username) return;
+        try {
+            sessionStorage.setItem('flasky_username', username);
+            localStorage.setItem(LAST_USER_KEY, username);
+        } catch (e) { /* storage unavailable */ }
+    }
+
+    function _getUsername() {
+        try {
+            return sessionStorage.getItem('flasky_username')
+                || localStorage.getItem(LAST_USER_KEY) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // A persisted record may only be used for the account it was stored for.
+    function _persistedOwnerMatches(record) {
+        if (!record || !record.owner) return true;
+        var current = null;
+        try { current = localStorage.getItem(LAST_USER_KEY); } catch (e) { /* */ }
+        return !current || current === record.owner;
+    }
 
     function _idbOpen() {
         return new Promise(function (resolve, reject) {
@@ -429,10 +468,11 @@
      *   a PBKDF2-derived key and only the encrypted blob is stored.
      * Returns 'plain', 'pin', or false if no key was available to persist.
      */
-    async function persistSymmetricKey(pin) {
+    async function persistSymmetricKey(pin, username) {
         var b64 = sessionStorage.getItem('flasky_sym_key');
         if (!b64) return false;
         var raw = base64ToBuf(b64);
+        var owner = username || _getUsername();
         var record;
         if (pin) {
             var salt = crypto.getRandomValues(new Uint8Array(16));
@@ -440,12 +480,18 @@
             var kek = await _derivePinKek(pin, salt, PBKDF2_ITERATIONS);
             var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, kek, raw);
             record = {
-                v: 1, type: 'pin',
+                v: 1, type: 'pin', owner: owner,
                 ct: bufToBase64(ct), iv: bufToBase64(iv),
                 salt: bufToBase64(salt), iters: PBKDF2_ITERATIONS
             };
         } else {
-            record = { v: 1, type: 'plain', key: await _importNonExtractable(raw) };
+            // Never silently downgrade an existing PIN-protected record to a
+            // plain one; to remove PIN protection, clear first, then store.
+            var existing = await _getPersistedRecord();
+            if (existing && existing.type === 'pin') {
+                return 'pin';
+            }
+            record = { v: 1, type: 'plain', owner: owner, key: await _importNonExtractable(raw) };
         }
         try {
             await _idbOp('readwrite', function (store) {
@@ -477,6 +523,7 @@
     async function unlockWithPin(pin) {
         var record = await _getPersistedRecord();
         if (!record || record.type !== 'pin') return null;
+        if (!_persistedOwnerMatches(record)) return null; // stored for another account
         var kek;
         try {
             kek = await _derivePinKek(pin, new Uint8Array(base64ToBuf(record.salt)), record.iters);
@@ -497,12 +544,23 @@
         );
         var b64 = bufToBase64(raw);
         sessionStorage.setItem('flasky_sym_key', b64);
+        _lastKeyFromPersistedFallback = false;
         try {
             var bc = new BroadcastChannel('flasky-e2ee');
             bc.postMessage({ type: 'key-share', key: b64 });
             bc.close();
         } catch (e) { /* BroadcastChannel not supported */ }
         return key;
+    }
+
+    /**
+     * False when the loaded session key came from the persisted
+     * non-extractable handle: no extractable copy exists in this tab, so
+     * operations that wrap/export the key (e.g. regenerating the recovery
+     * key) are impossible until the user unlocks with password/PIN here.
+     */
+    function sessionKeyIsExportable() {
+        return !_lastKeyFromPersistedFallback;
     }
 
     /**
@@ -562,6 +620,8 @@
         storeSymmetricKey: storeSymmetricKey,
         loadSymmetricKey: loadSymmetricKey,
         clearSymmetricKey: clearSymmetricKey,
+        setSessionUsername: setSessionUsername,
+        sessionKeyIsExportable: sessionKeyIsExportable,
         persistSymmetricKey: persistSymmetricKey,
         getPersistedKeyType: getPersistedKeyType,
         isSymmetricKeyPersisted: isSymmetricKeyPersisted,
