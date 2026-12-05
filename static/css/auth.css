@@ -86,6 +86,13 @@ body {
 
 .auth-field { margin-bottom: 12px; }
 
+.auth-remember {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; color: var(--text-muted);
+    margin-bottom: 12px; cursor: pointer; user-select: none;
+}
+.auth-remember input { cursor: pointer; }
+
 .auth-input {
     width: 100%; padding: 10px 14px;
     background: var(--bg-input); border: 1px solid var(--border);

@@ -22,15 +22,38 @@
              autocomplete="current-password"
              autofocus required>
 
+      <label class="unlock-remember">
+        <input type="checkbox" id="unlock-remember"> Remember decryption key on this device
+      </label>
+
+      <div id="unlock-pin-wrap" style="display:none;">
+        <input type="password"
+               class="unlock-input"
+               id="unlock-pin"
+               placeholder="Optional PIN to protect the stored key..."
+               autocomplete="off">
+      </div>
+
       <div class="unlock-error" id="unlock-error" style="display:none"></div>
       <div class="unlock-status" id="unlock-status" style="display:none">Deriving keys...</div>
 
       <button class="unlock-btn" type="submit" id="unlock-btn">Unlock</button>
       <a href="/logout" class="unlock-logout">Log out instead</a>
     </form>
+
+    <div id="unlock-pin-section" style="display:none; margin-top:1rem;">
+      <div class="unlock-status" style="display:block;">This device has a PIN-protected key stored.</div>
+      <input type="password"
+             class="unlock-input"
+             id="unlock-pin-unlock"
+             placeholder="PIN..."
+             autocomplete="off">
+      <button class="unlock-btn" type="button" id="unlock-pin-btn">Unlock with PIN</button>
+      <div class="unlock-error" id="unlock-pin-error" style="display:none"></div>
+    </div>
   </div>
 
   <script type="application/json" id="unlock-data">
-    {"encrypted_sym_key": {{ encrypted_sym_key|tojson }}, "key_salt": {{ key_salt|tojson }}}
+    {"encrypted_sym_key": {{ encrypted_sym_key|tojson }}, "key_salt": {{ key_salt|tojson }}, "username": {{ username|tojson }}}
   </script>
 </div>

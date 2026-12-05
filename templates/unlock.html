@@ -9,6 +9,16 @@
       <input type="password" class="auth-input" id="unlock-password" placeholder="Password..." autocomplete="current-password" autofocus required>
     </div>
 
+    <label class="auth-remember">
+      <input type="checkbox" id="unlock-remember"> Remember decryption key on this device
+    </label>
+
+    <div id="unlock-pin-wrap" style="display:none;">
+      <div class="auth-field">
+        <input type="password" class="auth-input" id="unlock-pin" placeholder="Optional PIN to protect the stored key..." autocomplete="off">
+      </div>
+    </div>
+
     {% if password_hint %}
     <p class="auth-hint">Hint: {{ password_hint }}</p>
     {% endif %}
@@ -19,6 +29,15 @@
     <button class="auth-btn" type="submit" id="unlock-btn">Unlock</button>
     <a href="/logout" class="auth-logout">Log out instead</a>
 </form>
+
+<div id="unlock-pin-section" style="display:none; margin-top:16px;">
+    <p class="auth-status" style="display:block;">This device has a PIN-protected key stored.</p>
+    <div class="auth-field">
+      <input type="password" class="auth-input" id="unlock-pin-unlock" placeholder="PIN..." autocomplete="off">
+    </div>
+    <button class="auth-btn" type="button" id="unlock-pin-btn">Unlock with PIN</button>
+    <div id="unlock-pin-error" class="auth-error"></div>
+</div>
 </div>
 
 <script nonce="{{ csp_nonce() }}" src="{{ url_for('static', filename='js/crypto.js') }}"></script>
@@ -28,8 +47,55 @@
     var errorEl = document.getElementById('unlock-error');
     var statusEl = document.getElementById('unlock-status');
     var btn = document.getElementById('unlock-btn');
+    var rememberEl = document.getElementById('unlock-remember');
+    var pinWrap = document.getElementById('unlock-pin-wrap');
+    var pinInput = document.getElementById('unlock-pin');
+    var pinBtn = document.getElementById('unlock-pin-btn');
+    var pinError = document.getElementById('unlock-pin-error');
+    if (rememberEl && typeof FlaskyCrypto.getPersistedKeyType === 'function') {
+        FlaskyCrypto.getPersistedKeyType().then(function (type) {
+            // Default to checked only for a plain stored key; a PIN-protected
+            // record must not be silently downgraded by a checked box.
+            rememberEl.checked = type === 'plain';
+            if (pinWrap) pinWrap.style.display = type ? 'block' : 'none';
+        });
+    }
+    if (rememberEl && pinWrap) {
+        rememberEl.addEventListener('change', function () {
+            pinWrap.style.display = rememberEl.checked ? 'block' : 'none';
+        });
+    }
+    if (typeof FlaskyCrypto.getPersistedKeyType === 'function') {
+        FlaskyCrypto.getPersistedKeyType().then(function (type) {
+            if (type === 'pin') {
+                var sec = document.getElementById('unlock-pin-section');
+                if (sec) sec.style.display = 'block';
+            }
+        });
+    }
+    if (pinBtn) {
+        pinBtn.addEventListener('click', async function () {
+            var pinUnlock = document.getElementById('unlock-pin-unlock');
+            if (!pinUnlock || !pinUnlock.value) return;
+            pinError.style.display = 'none';
+            pinBtn.disabled = true;
+            var key = await FlaskyCrypto.unlockWithPin(pinUnlock.value);
+            pinBtn.disabled = false;
+            if (!key) {
+                pinError.textContent = 'Wrong PIN.';
+                pinError.style.display = 'block';
+                return;
+            }
+            pinUnlock.value = '';
+            var params = new URLSearchParams(window.location.search);
+            var next = params.get('next') || '/notes';
+            if (!next.startsWith('/') || next.startsWith('//')) next = '/notes';
+            window.location.href = next;
+        });
+    }
     var encSymKey = {{ encrypted_sym_key|tojson }};
     var keySalt = {{ key_salt|tojson }};
+    var unlockUsername = {{ username|tojson }};
 
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -44,7 +110,25 @@
             var keys = await FlaskyCrypto.deriveKeys(password, keySalt);
             statusEl.textContent = 'Unwrapping key...';
             var symKey = await FlaskyCrypto.unwrapSymmetricKey(encSymKey, keys.kek);
-            await FlaskyCrypto.storeSymmetricKey(symKey);
+            var persist = rememberEl && rememberEl.checked;
+            var pin = pinInput ? pinInput.value : '';
+            if (persist && pin && pin.length < 4) {
+                errorEl.textContent = 'PIN must be at least 4 characters.';
+                errorEl.style.display = 'block';
+                statusEl.style.display = 'none';
+                btn.disabled = false;
+                return;
+            }
+            FlaskyCrypto.setSessionUsername(unlockUsername);
+            await FlaskyCrypto.storeSymmetricKey(symKey, persist && !pin);
+            if (persist && pin) {
+                var stored = await FlaskyCrypto.persistSymmetricKey(pin) !== false;
+                if (!stored) {
+                    errorEl.textContent = 'Unlocked, but the key could not be stored on this device.';
+                    errorEl.style.display = 'block';
+                }
+            }
+            if (!persist) await FlaskyCrypto.clearPersistedSymmetricKey();
 
             // Redirect back to original page (validate to prevent open redirect)
             var params = new URLSearchParams(window.location.search);

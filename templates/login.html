@@ -15,6 +15,10 @@
     <input type="password" class="auth-input" id="login-password" name="password" placeholder="Password..." autocomplete="current-password" required>
   </div>
 
+  <label class="auth-remember">
+    <input type="checkbox" id="login-remember"> Remember decryption key on this device
+  </label>
+
   <div id="login-error" class="auth-error"></div>
   <div id="login-status" class="auth-status">Deriving keys...</div>
 
@@ -49,6 +53,14 @@
     var errorEl = document.getElementById('login-error');
     var statusEl = document.getElementById('login-status');
     var btn = document.getElementById('login-btn');
+    var rememberEl = document.getElementById('login-remember');
+    // Default to checked only for a plain stored key; a PIN-protected
+    // record must not be silently downgraded by a checked box.
+    if (rememberEl && typeof FlaskyCrypto.getPersistedKeyType === 'function') {
+        FlaskyCrypto.getPersistedKeyType().then(function (type) {
+            rememberEl.checked = type === 'plain';
+        });
+    }
 
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -88,8 +100,17 @@
                 if (data.encrypted_sym_key) {
                     statusEl.textContent = 'Unlocking vault...';
                     var symKey = await FlaskyCrypto.unwrapSymmetricKey(data.encrypted_sym_key, keys.kek);
-                    await FlaskyCrypto.storeSymmetricKey(symKey);
+                    var remember = document.getElementById('login-remember');
+                    var persist = remember && remember.checked;
+                    // Bind any stored key to this account.
+                    FlaskyCrypto.setSessionUsername(username);
+                    await FlaskyCrypto.storeSymmetricKey(symKey, persist);
                 }
+                // Unchecked means "don't remember on this device": remove any
+                // previously stored key entirely so a stale key from another
+                // account can never be loaded in this browser. Awaited BEFORE
+                // navigating — the redirect would abort the async IDB delete.
+                if (!persist) await FlaskyCrypto.clearPersistedSymmetricKey();
                 window.location.href = '/notes';
                 return;
             }
@@ -189,6 +210,7 @@ async function doRecovery() {
         });
         var result = await resp.json();
         if (result.success) {
+            FlaskyCrypto.setSessionUsername(username);
             await FlaskyCrypto.storeSymmetricKey(symKey);
             alert('Account recovered! Your new recovery key is:\n\n' + newRecovery.displayString + '\n\nSave this somewhere safe!');
             window.location.href = '/notes';

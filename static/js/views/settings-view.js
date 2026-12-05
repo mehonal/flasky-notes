@@ -413,6 +413,14 @@
             try {
                 var symKey = await FlaskyCrypto.loadSymmetricKey();
                 if (!symKey) { showToast('Encryption key not loaded. Please unlock first.', 'danger'); return; }
+                // Wrapping the key needs an exportable copy. When the session
+                // key came from the persisted non-extractable handle there is
+                // none — force a password/PIN unlock in this tab first.
+                if (typeof FlaskyCrypto.sessionKeyIsExportable === 'function'
+                    && !FlaskyCrypto.sessionKeyIsExportable()) {
+                    showToast('Re-enter your password in this tab (or unlock with your PIN) before regenerating the recovery key.', 'danger');
+                    return;
+                }
                 var recovery = await FlaskyCrypto.generateRecoveryKey();
                 var wrappedKey = await FlaskyCrypto.wrapSymmetricKey(symKey, recovery.cryptoKey);
                 var recoveryHash = await FlaskyCrypto.recoveryKeyHash(recovery.keyBytes);
@@ -430,6 +438,63 @@
 
         if (changePwBtn) bind(changePwBtn, 'click', changeEncryptionPassword);
         if (regenBtn) bind(regenBtn, 'click', regenerateRecoveryKey);
+
+        // ============ Remember decryption key on this device ============
+        var rememberKeyBtn = document.getElementById('remember-key-btn');
+        var rememberKeyPinBtn = document.getElementById('remember-key-pin-btn');
+        var clearRememberKeyBtn = document.getElementById('clear-remember-key-btn');
+
+        function updateRememberKeyUI() {
+            var badge = document.getElementById('remember-key-badge');
+            if (!badge) return;
+            FlaskyCrypto.getPersistedKeyType().then(function (type) {
+                var label = type === 'pin' ? 'Stored (PIN-protected)'
+                    : type === 'plain' ? 'Stored' : 'Not Stored';
+                badge.textContent = label;
+                // Not Stored is the normal default state, not an error.
+                badge.className = 'badge ' + (type ? 'badge-success' : 'badge');
+                if (clearRememberKeyBtn) clearRememberKeyBtn.style.display = type ? '' : 'none';
+                if (rememberKeyBtn) rememberKeyBtn.textContent = type ? 'Update Stored Key' : 'Store Key';
+            });
+        }
+
+        async function storeRememberKey(pin) {
+            var statusEl = document.getElementById('remember-key-status');
+            if (pin && pin.length < 4) {
+                statusEl.innerHTML = '<span style="color:var(--red)">PIN must be at least 4 characters.</span>';
+                return;
+            }
+            var result = await FlaskyCrypto.persistSymmetricKey(pin || undefined);
+            if (result === 'pin') {
+                updateRememberKeyUI();
+                statusEl.innerHTML = '<span style="color:var(--green)">Key stored, wrapped with your PIN.</span>';
+                showToast('Decryption key stored on this device (PIN-protected).');
+            } else if (result === 'plain') {
+                updateRememberKeyUI();
+                statusEl.innerHTML = '<span style="color:var(--green)">Decryption key stored on this device.</span>';
+                showToast('Decryption key stored on this device.');
+            } else {
+                statusEl.innerHTML = '<span style="color:var(--red)">Could not store the key. Unlock your vault in this tab first (open the unlock screen and enter your password).</span>';
+            }
+            var pinInput = document.getElementById('remember-key-pin');
+            if (pinInput) pinInput.value = '';
+        }
+
+        async function clearRememberKey() {
+            var statusEl = document.getElementById('remember-key-status');
+            await FlaskyCrypto.clearPersistedSymmetricKey();
+            updateRememberKeyUI();
+            statusEl.innerHTML = '<span style="color:var(--text-muted)">Stored key removed. Nothing remains on this device.</span>';
+            showToast('Stored decryption key cleared.');
+        }
+
+        if (rememberKeyBtn) bind(rememberKeyBtn, 'click', function () { storeRememberKey(); });
+        if (rememberKeyPinBtn) bind(rememberKeyPinBtn, 'click', function () {
+            var pinInput = document.getElementById('remember-key-pin');
+            storeRememberKey(pinInput ? pinInput.value : '');
+        });
+        if (clearRememberKeyBtn) bind(clearRememberKeyBtn, 'click', clearRememberKey);
+        updateRememberKeyUI();
 
         // ============ Daily notes dropdowns + preview ============
         var tzForPreview = (typeof window._pageData !== 'undefined' && window._pageData.timezone) ? window._pageData.timezone : null;
