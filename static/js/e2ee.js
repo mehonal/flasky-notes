@@ -14,7 +14,7 @@
 
     /**
      * Initialize E2EE. Call on page load.
-     * Checks if encryption is enabled, loads key from sessionStorage.
+     * Checks if encryption is enabled, loads the in-memory or remembered key.
      * If key is missing, shows the unlock view. After unlock, call
      * afterUnlockReinit() to re-run init.
      */
@@ -28,6 +28,7 @@
             _ready = true;
             return true;
         }
+        if (body && body.dataset.vault) FlaskyCrypto.setVaultScope(body.dataset.vault);
         _symKey = await FlaskyCrypto.loadSymmetricKey();
         if (!_symKey) {
             if (_unlockShown) return false;

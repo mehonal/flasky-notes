@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flasky Notes</title>
+  <link rel="stylesheet" href="/static/offline/editor.css">
+  <script defer src="/static/js/crypto.js"></script>
+  <script defer src="/static/script/codemirror6.bundle.js"></script>
+  <script defer src="/static/vendor/marked/marked.min.js"></script>
+  <script defer src="/static/vendor/dompurify/purify.min.js"></script>
+  <script defer src="/static/offline/store.js"></script>
+  <script defer src="/static/offline/sync.js"></script>
+  <script defer src="/static/offline/recovery.js"></script>
+  <script defer src="/static/offline/editor.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <strong>Flasky Notes</strong>
+    <span id="status" role="status">Locked</span>
+    <nav aria-label="Vault controls">
+      <a href="/offline/recovery" data-checkpoint>Recovery</a>
+      <a href="/agenda" data-online data-checkpoint>Agenda</a>
+      <a href="/ai" data-online data-checkpoint>AI</a>
+      <a href="/settings" data-online data-checkpoint>Settings</a>
+      <button id="lock" hidden>Lock</button>
+      <button id="logout" hidden>Sign out</button>
+    </nav>
+  </header>
+  <main>
+    <section id="unlock" class="unlock">
+      <h1>Unlock offline vault</h1>
+      <form id="unlock-form">
+        <label id="unlock-label" for="secret">Vault password</label>
+        <input id="secret" type="password" autocomplete="current-password" required>
+        <div class="actions">
+          <button type="submit" class="primary">Unlock</button>
+          <button id="pin" type="button" hidden>Use PIN</button>
+          <button id="cancel-update" type="button" hidden>Cancel editor update</button>
+        </div>
+      </form>
+      <p role="status" id="unlock-status"></p>
+      <a href="/login">Sign in online</a>
+    </section>
+    <section id="vault" class="workspace" hidden>
+      <aside class="note-list">
+        <button id="new" class="primary">New note</button>
+        <label for="search">Search notes</label>
+        <input id="search" type="search" autocomplete="off">
+        <label for="folder-filter">Folder</label>
+        <select id="folder-filter"><option value="">All folders</option></select>
+        <button id="manage-folders">Manage folders</button>
+        <label><input id="show-deleted" type="checkbox"> Show deleted notes</label>
+        <ul id="notes" aria-label="Notes"></ul>
+      </aside>
+      <section class="work-area">
+        <div class="actions sync-actions">
+          <button id="sync">Sync now</button>
+          <label><input id="autosave" type="checkbox"> Autosave</label>
+          <button id="review-legacy" hidden>Review records</button>
+          <button id="update-shell">Update editor</button>
+          <button id="disable">Disable offline mode</button>
+        </div>
+        <p id="sync-status" role="status"></p>
+        <div id="editor" hidden>
+          <label for="title">Title</label>
+          <input id="title" type="text" autocomplete="off" placeholder="Untitled">
+          <div class="details">
+            <label>Folder <select id="folder"></select></label>
+            <label>Icon <input id="icon" type="text" maxlength="100" autocomplete="off"></label>
+            <label>Icon color <input id="icon-color" type="text" maxlength="20" autocomplete="off"></label>
+          </div>
+          <details>
+            <summary>Note properties</summary>
+            <label for="properties">Properties (JSON)</label>
+            <textarea id="properties" rows="4" autocomplete="off" spellcheck="false"></textarea>
+          </details>
+          <div id="markdown" aria-label="Markdown editor"></div>
+          <div class="actions">
+            <button id="save" class="primary">Save</button>
+            <button id="preview">Preview</button>
+            <button id="attachments">Attachments</button>
+            <button id="history">History</button>
+            <button id="delete">Delete</button>
+            <button id="review-note" hidden>Review versions</button>
+          </div>
+          <article id="rendered" hidden></article>
+          <p>Attachment files, folder administration, AI, and agenda require a connection.</p>
+        </div>
+      </section>
+    </section>
+  </main>
+  <dialog id="dialog">
+    <h2 id="dialog-title"></h2>
+    <div id="dialog-body"></div>
+    <p id="dialog-status" role="status"></p>
+    <div class="actions" id="dialog-actions"></div>
+  </dialog>
+</body>
+</html>

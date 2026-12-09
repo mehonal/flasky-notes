@@ -40,6 +40,7 @@ def create_app():
     app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URI")
     app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY")
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"hide_parameters": True}
     app.config["MAX_CONTENT_LENGTH"] = CONFIG.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -57,6 +58,23 @@ def create_app():
     attachment_dir = os.path.join(project_root, "instance", "attachments")
     os.makedirs(attachment_dir, exist_ok=True)
     app.config["ATTACHMENT_DIR"] = attachment_dir
+
+    app.config.from_mapping(
+        OFFLINE_ENROLLMENT=os.environ.get("OFFLINE_ENROLLMENT") == "1",
+        OFFLINE_SYNC=os.environ.get("OFFLINE_SYNC") == "1",
+        OFFLINE_VAULT_ALLOWLIST=frozenset(
+            value.strip() for value in os.environ.get("OFFLINE_VAULT_ALLOWLIST", "").split(",")
+            if value.strip()
+        ),
+        OFFLINE_HISTORY_KEY=os.environ.get("OFFLINE_HISTORY_KEY"),
+        OFFLINE_VAULT_BYTES=int(os.environ.get("OFFLINE_VAULT_BYTES", 512 * 1024**2)),
+        OFFLINE_TOTAL_BYTES=int(os.environ.get("OFFLINE_TOTAL_BYTES", 4 * 1024**3)),
+        OFFLINE_SNAPSHOT_BYTES=int(os.environ.get("OFFLINE_SNAPSHOT_BYTES", 128 * 1024**2)),
+        OFFLINE_SNAPSHOT_TOTAL_BYTES=int(os.environ.get("OFFLINE_SNAPSHOT_TOTAL_BYTES", 1024**3)),
+        OFFLINE_SNAPSHOTS_PER_ENROLLMENT=int(os.environ.get("OFFLINE_SNAPSHOTS_PER_ENROLLMENT", 1)),
+        OFFLINE_SNAPSHOTS_PER_VAULT=int(os.environ.get("OFFLINE_SNAPSHOTS_PER_VAULT", 2)),
+        OFFLINE_SNAPSHOTS_TOTAL=int(os.environ.get("OFFLINE_SNAPSHOTS_TOTAL", 8)),
+    )
 
     db.init_app(app)
     migrate.init_app(app, db, render_as_batch=True)
@@ -142,6 +160,16 @@ def create_app():
     app.register_blueprint(attachments_bp)
     app.register_blueprint(ui_state_bp)
 
+    from flasky.blueprints.offline import no_store, offline_bp, repair_bp
+
+    app.register_blueprint(offline_bp)
+    app.register_blueprint(repair_bp)
+
+    from flasky.blueprints.offline_shell import OfflineAssetSessions, prepare_static, public_asset, shell_bp
+
+    app.session_interface = OfflineAssetSessions()
+    app.register_blueprint(shell_bp)
+
     # smorest blueprints register through an Api so @bp.arguments works
     api = SmorestApi(app)
     api.register_blueprint(notes_bp)
@@ -163,8 +191,10 @@ def create_app():
     # Set CSRF cookie on responses so client JS can read it
     @app.after_request
     def set_csrf_cookie(response):
-        from flask import session
+        from flask import request, session
 
+        if public_asset(request.path):
+            return prepare_static(response)
         csrf_token = session.get("csrf_token")
         if csrf_token:
             response.set_cookie(
@@ -177,7 +207,7 @@ def create_app():
             )
         if CONFIG.DISABLE_CACHING:
             response.headers["Cache-Control"] = " no-store,  max-age=0"
-        return response
+        return no_store(response)
 
     # SSL validation route
     if CONFIG.ENFORCE_SSL:

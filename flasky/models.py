@@ -211,7 +211,9 @@ class UserNote(db.Model):
     __tablename__ = "user_note"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     userid = db.Column(db.ForeignKey("user.id"))
-    category_id = db.Column(db.ForeignKey("user_note_category.id"))
+    # Preserve missing legacy references for recovery. The shared writer enforces
+    # ownership for every new destination.
+    category_id = db.Column(db.Integer)
     title = db.Column(db.Text)
     content = db.Column(db.Text)
     properties = db.Column(db.Text)  # opaque ciphertext (E2EE) or "{}" if empty
@@ -221,7 +223,12 @@ class UserNote(db.Model):
     icon = db.Column(db.String(100), nullable=True)
     icon_color = db.Column(db.String(20), nullable=True)
     user = db.relationship("User", backref="notes")
-    category = db.relationship("UserNoteCategory", backref="notes", lazy="selectin")
+    category = db.relationship(
+        "UserNoteCategory",
+        primaryjoin="and_(foreign(UserNote.category_id) == UserNoteCategory.id, "
+                    "UserNote.userid == UserNoteCategory.user_id)",
+        backref="notes", lazy="selectin", viewonly=True,
+    )
 
     # ---- Read accessors only ----
 

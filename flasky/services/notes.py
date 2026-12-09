@@ -1,8 +1,8 @@
 """Note CRUD service. Owns create/update/delete/revert logic for notes."""
-from datetime import datetime
 
 from flasky import db
 from flasky.models import UserNote, UserNoteCategory
+from flasky.services import revisions
 
 
 class NoteNotFound(LookupError):
@@ -16,7 +16,7 @@ class NotOwner(Exception):
 
 
 def get_owned_note(user, note_id):
-    note = UserNote.query.filter_by(id=note_id).first()
+    note = UserNote.query.filter_by(id=note_id).populate_existing().first()
     if note is None:
         raise NoteNotFound(note_id)
     if note.user != user:
@@ -43,62 +43,30 @@ def resolve_default_category(user):
     return get_or_create_default_category(user).id
 
 
-def create_note(user, title, content, category, properties=None, icon=None, icon_color=None):
-    """Create a note owned by `user`. category is an int id (or a string that
-    parses to one), or None/empty to use the user's default category
-    (their configured default folder, falling back to the first category).
-    Returns the new UserNote (committed).
-    """
-    if category is None or category == "":
-        category = resolve_default_category(user)
-    elif not isinstance(category, int):
-        try:
-            category = int(category)
-        except (ValueError, TypeError):
-            raise ValueError("Invalid category id")
-    now = datetime.utcnow()
+def _owned_category(user, value):
+    try:
+        category_id = int(value)
+    except (ValueError, TypeError):
+        raise ValueError("Invalid category id") from None
+    if not UserNoteCategory.query.filter_by(id=category_id, user_id=user.id).first():
+        raise ValueError("Folder not found.")
+    return category_id
+
+
+def create_note(user, title, content, category, properties=None, icon=None, icon_color=None,
+                *, commit=True, vault=None, note_uuid=None, restore_id=None, verified=False):
+    vault = vault if vault is not None else revisions.lock_vault(user)
+    category_id = (resolve_default_category(user) if category in (None, "")
+                   else _owned_category(user, category))
+    now = revisions.utcnow()
     note = UserNote(
-        userid=user.id,
-        title=title,
-        content=content,
-        category_id=category,
-        date_added=now,
-        date_last_changed=now,
+        id=restore_id if restore_id is not None else revisions.allocate_id("note"),
+        userid=user.id, title=title, content=content, category_id=category_id,
+        date_added=now, date_last_changed=now, properties=properties,
+        icon=icon, icon_color=icon_color if icon is not None or verified else None,
     )
-    if properties:
-        note.properties = properties
-    if icon is not None:
-        note.icon = icon
-        note.icon_color = icon_color
     db.session.add(note)
-    db.session.commit()
-    return note
-
-
-def update_note(user, note_id, title=None, content=None, category=None,
-                properties=None, icon=None, icon_color=None, commit=True):
-    note = get_owned_note(user, note_id)
-    now = datetime.utcnow()
-    if title is not None:
-        note.title = title
-        note.date_last_changed = now
-    if content is not None:
-        note.previous_content = note.content
-        note.content = content
-        note.date_last_changed = now
-    if category is not None:
-        if isinstance(category, int):
-            note.category_id = category
-        elif isinstance(category, str):
-            try:
-                note.category_id = int(category)
-            except (ValueError, TypeError):
-                pass
-    if properties is not None:
-        note.properties = properties
-    if icon is not None:
-        note.icon = icon
-        note.icon_color = icon_color
+    revisions.record_change(vault, "note", note.id, note_uuid=note_uuid, verified=verified)
     if commit:
         db.session.commit()
     else:
@@ -106,25 +74,73 @@ def update_note(user, note_id, title=None, content=None, category=None,
     return note
 
 
-def delete_note(user, note_id):
-    note = UserNote.query.filter_by(id=note_id, userid=user.id).first()
+def update_note(user, note_id, title=None, content=None, category=None,
+                properties=None, icon=None, icon_color=None, commit=True, *,
+                vault=None, replacement=None, verified=False, force_history=False,
+                clear_icon=False, preserve_destination=False):
+    vault = vault if vault is not None else revisions.lock_vault(user)
+    note = get_owned_note(user, note_id)
+    if replacement is not None:
+        category = (note.category_id if preserve_destination
+                    else _owned_category(user, replacement["category_id"]))
+    elif category is not None:
+        try:
+            int(category)
+        except (ValueError, TypeError):
+            category = None  # Legacy endpoint ignored malformed optional values.
+        if category is not None:
+            category = _owned_category(user, category)
+    revisions.capture_history(vault, note, force=force_history)
+    if replacement is not None:
+        note.previous_content = note.content
+        for field in revisions.NOTE_FIELDS:
+            setattr(note, field, replacement[field])
+        note.category_id = category
+        note.date_last_changed = revisions.utcnow()
+    else:
+        if title is not None:
+            note.title = title
+            note.date_last_changed = revisions.utcnow()
+        if content is not None:
+            note.previous_content = note.content
+            note.content = content
+            note.date_last_changed = revisions.utcnow()
+        if category is not None:
+            note.category_id = category
+        if properties is not None:
+            note.properties = properties
+        if icon is not None or clear_icon:
+            note.icon = icon
+            note.icon_color = icon_color
+    revisions.record_change(vault, "note", note.id, verified=verified)
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
+    return note
+
+
+def delete_note(user, note_id, *, commit=True, vault=None):
+    vault = vault if vault is not None else revisions.lock_vault(user)
+    note = UserNote.query.filter_by(id=note_id, userid=user.id).populate_existing().first()
     if not note:
         return False
+    revisions.capture_history(vault, note)
+    revisions.record_change(vault, "note", note.id, deleted=True)
     db.session.delete(note)
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return True
 
 
 def revert_note(user, note_id):
+    vault = revisions.lock_vault(user)
     note = get_owned_note(user, note_id)
     if note.previous_content is None:
         return None
-    old = note.content
-    note.content = note.previous_content
-    note.previous_content = old
-    note.date_last_changed = datetime.utcnow()
-    db.session.commit()
-    return note
+    return update_note(user, note_id, content=note.previous_content, vault=vault)
 
 
 def list_notes(user, page=None, per_page=5):
@@ -139,8 +155,4 @@ def list_notes(user, page=None, per_page=5):
 
 def set_note_icon(user, note_id, icon, icon_color):
     """Set or clear the icon on a note. Pass icon=None to clear."""
-    note = get_owned_note(user, note_id)
-    note.icon = icon
-    note.icon_color = icon_color
-    db.session.commit()
-    return note
+    return update_note(user, note_id, icon=icon, icon_color=icon_color if icon is not None or verified else None, clear_icon=True)

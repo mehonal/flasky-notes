@@ -100,9 +100,17 @@ def require_sync_token(f):
             return jsonify(error="Invalid token"), 401
         from datetime import datetime
 
+        if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+            from flasky.services.revisions import lock_vault
+
+            lock_vault(api_token.user)
+            api_token = ApiToken.query.filter_by(token_hash=token_hash).populate_existing().first()
+            if api_token is None:
+                return jsonify(error="Invalid token"), 401
         api_token.last_used_at = datetime.utcnow()
-        db.session.commit()
         g.sync_user = api_token.user
+        if request.method in ("GET", "HEAD"):
+            db.session.commit()
         return f(*args, **kwargs)
 
     return decorated
@@ -164,6 +172,17 @@ def register_error_handlers(app):
     service-layer exceptions (NoteNotFound, NotOwner, CategoryNotFound, etc.)
     get a consistent JSON response without each route needing its own try/except.
     """
+
+    from flasky.services.revisions import HistoryUnavailable, RetentionFull
+
+    @app.errorhandler(HistoryUnavailable)
+    @app.errorhandler(RetentionFull)
+    def _retention_failure(err):
+        from flasky import db
+
+        db.session.rollback()
+        reason = "history_unavailable" if isinstance(err, HistoryUnavailable) else "retention_capacity"
+        return jsonify(error="Writing recovery history is temporarily unavailable.", reason=reason), 503
 
     @app.errorhandler(400)
     def _bad_request(err):

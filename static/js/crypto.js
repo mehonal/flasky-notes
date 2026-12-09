@@ -292,52 +292,43 @@
         return bufToHex(hash);
     }
 
-    // ======== Session Storage (per-tab symmetric key) ========
+    // Keep an unlocked key in this document's memory. Restored tabs can still
+    // have the old sessionStorage entry, so erase it before doing any lookup.
+    var memoryKey = null;
+    var vaultScope = null;
+    function removeLegacyKey() {
+        try { sessionStorage.removeItem('flasky_sym_key'); } catch (e) { /* storage disabled */ }
+    }
+    removeLegacyKey();
+
+    function setVaultScope(vault) {
+        if (vaultScope && vaultScope !== vault) clearSymmetricKey();
+        vaultScope = vault;
+    }
 
     async function storeSymmetricKey(symKey, persist) {
+        removeLegacyKey();
         _lastKeyFromPersistedFallback = false;
-        var raw = await crypto.subtle.exportKey('raw', symKey);
-        var b64 = bufToBase64(raw);
-        sessionStorage.setItem('flasky_sym_key', b64);
-        if (persist) {
-            await persistSymmetricKey();
-        }
-        // Notify other tabs
-        try {
-            var bc = new BroadcastChannel('flasky-e2ee');
-            bc.postMessage({ type: 'key-share', key: b64 });
-            bc.close();
-        } catch (e) { /* BroadcastChannel not supported */ }
+        memoryKey = symKey;
+        if (persist) await persistSymmetricKey();
     }
 
     async function loadSymmetricKey() {
-        var b64 = sessionStorage.getItem('flasky_sym_key');
-        if (!b64) {
-            // Fall back to the optionally persisted copy ("remember decryption
-            // key on this device"). A PIN-protected record is NOT loaded here —
-            // it needs the PIN (see unlockWithPin). A record stored for a
-            // different account is never used.
-            _lastKeyFromPersistedFallback = false;
-            var record = await _getPersistedRecord();
-            if (record && record.type === 'plain' && record.key
-                && _persistedOwnerMatches(record)) {
-                _lastKeyFromPersistedFallback = true;
-                return record.key;
-            }
-            return null;
-        }
+        removeLegacyKey();
+        if (memoryKey) return memoryKey;
         _lastKeyFromPersistedFallback = false;
-        var raw = base64ToBuf(b64);
-        return crypto.subtle.importKey(
-            'raw', raw,
-            { name: 'AES-GCM', length: 256 },
-            true,
-            ['encrypt', 'decrypt']
-        );
+        var record = await _getPersistedRecord();
+        if (record && record.type === 'plain' && record.key
+            && _persistedOwnerMatches(record)) {
+            _lastKeyFromPersistedFallback = true;
+            return record.key;
+        }
+        return null;
     }
 
     function clearSymmetricKey() {
-        sessionStorage.removeItem('flasky_sym_key');
+        memoryKey = null;
+        removeLegacyKey();
     }
 
     // ======== Optional persisted key ("remember this device") ========
@@ -380,10 +371,10 @@
 
     // A persisted record may only be used for the account it was stored for.
     function _persistedOwnerMatches(record) {
-        if (!record || !record.owner) return true;
-        var current = null;
-        try { current = localStorage.getItem(LAST_USER_KEY); } catch (e) { /* */ }
-        return !current || current === record.owner;
+        if (!record) return false;
+        if (record.vault) return record.vault === vaultScope;
+        var current = _getUsername();
+        return Boolean(current && current === record.owner);
     }
 
     function _idbOpen() {
@@ -469,9 +460,8 @@
      * Returns 'plain', 'pin', or false if no key was available to persist.
      */
     async function persistSymmetricKey(pin, username) {
-        var b64 = sessionStorage.getItem('flasky_sym_key');
-        if (!b64) return false;
-        var raw = base64ToBuf(b64);
+        if (!memoryKey || !memoryKey.extractable) return false;
+        var raw = await crypto.subtle.exportKey('raw', memoryKey);
         var owner = username || _getUsername();
         var record;
         if (pin) {
@@ -480,7 +470,7 @@
             var kek = await _derivePinKek(pin, salt, PBKDF2_ITERATIONS);
             var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, kek, raw);
             record = {
-                v: 1, type: 'pin', owner: owner,
+                v: 1, type: 'pin', owner: owner, vault: vaultScope,
                 ct: bufToBase64(ct), iv: bufToBase64(iv),
                 salt: bufToBase64(salt), iters: PBKDF2_ITERATIONS
             };
@@ -491,7 +481,7 @@
             if (existing && existing.type === 'pin') {
                 return 'pin';
             }
-            record = { v: 1, type: 'plain', owner: owner, key: await _importNonExtractable(raw) };
+            record = { v: 1, type: 'plain', owner: owner, vault: vaultScope, key: await _importNonExtractable(raw) };
         }
         try {
             await _idbOp('readwrite', function (store) {
@@ -509,7 +499,7 @@
      */
     async function getPersistedKeyType() {
         var record = await _getPersistedRecord();
-        return record ? record.type : null;
+        return _persistedOwnerMatches(record) ? record.type : null;
     }
 
     async function isSymmetricKeyPersisted() {
@@ -542,14 +532,8 @@
             true,
             ['encrypt', 'decrypt']
         );
-        var b64 = bufToBase64(raw);
-        sessionStorage.setItem('flasky_sym_key', b64);
+        memoryKey = key;
         _lastKeyFromPersistedFallback = false;
-        try {
-            var bc = new BroadcastChannel('flasky-e2ee');
-            bc.postMessage({ type: 'key-share', key: b64 });
-            bc.close();
-        } catch (e) { /* BroadcastChannel not supported */ }
         return key;
     }
 
@@ -578,33 +562,23 @@
         try { localStorage.removeItem(LEGACY_PERSIST_KEY); } catch (e) { /* */ }
     }
 
-    // ======== BroadcastChannel listener for multi-tab key sharing ========
-
-    try {
-        var bc = new BroadcastChannel('flasky-e2ee');
-        bc.onmessage = function (e) {
-            if (e.data && e.data.type === 'key-share' && e.data.key) {
-                var existing = sessionStorage.getItem('flasky_sym_key');
-                if (!existing) {
-                    sessionStorage.setItem('flasky_sym_key', e.data.key);
-                    if (window.FlaskyRouter && typeof window.FlaskyRouter.closeOverlay === 'function'
-                        && !window.FlaskyRouter.isEditorActive()) {
-                        window.FlaskyRouter.closeOverlay();
-                        if (typeof window.afterUnlockReinit === 'function') {
-                            window.afterUnlockReinit();
-                        }
-                    } else if (window.location.pathname === '/unlock') {
-                        window.location.href = '/notes';
-                    }
-                }
-            }
-        };
-    } catch (e) { /* BroadcastChannel not supported */ }
+    async function bindRememberedKey(vault, username) {
+        var record = await _getPersistedRecord();
+        if (!record || record.vault || record.owner !== username) return;
+        record.vault = vault;
+        await _idbOp('readwrite', function (store) {
+            return store.put(record, PERSIST_RECORD_ID);
+        });
+    }
 
     // ======== Public API ========
 
     window.FlaskyCrypto = {
         deriveKeys: deriveKeys,
+        derivePinKek: _derivePinKek,
+        setVaultScope: setVaultScope,
+        bindRememberedKey: bindRememberedKey,
+        getRememberedVault: async function () { return (await _getPersistedRecord())?.vault || null; },
         generateSalt: generateSalt,
         fetchSalt: fetchSalt,
         generateSymmetricKey: generateSymmetricKey,
