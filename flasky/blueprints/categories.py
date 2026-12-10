@@ -40,6 +40,8 @@ def edit_note_category(data):
         return jsonify(success=False, reason="Note does not exist.")
     except NotOwner:
         return jsonify(success=False, reason="Note does not exist.")
+    except ValueError as exc:
+        return jsonify(success=False, reason=str(exc)), 400
     return jsonify(success=True)
 
 

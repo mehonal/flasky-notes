@@ -10,7 +10,7 @@ external_api_bp = Blueprint('external_api', __name__, url_prefix='/api/external'
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b'dummy', bcrypt.gensalt())
 
 
-def _authenticate_user(data):
+def _authenticate_user(data, *, write=False):
     """Authenticate user via auth_key (the PBKDF2-derived hex string the
     client computes from the user's password + key_salt). With mandatory E2EE
     there is no legacy raw-password path; callers must derive the auth_key the
@@ -28,9 +28,16 @@ def _authenticate_user(data):
         bcrypt.checkpw(b'dummy', _DUMMY_BCRYPT_HASH)
         login_limiter.record()
         return None, "Invalid credentials."
-    if not bcrypt.checkpw(str(auth_key).encode('utf-8'), user.password):
+    password_hash = user.password
+    if not bcrypt.checkpw(str(auth_key).encode('utf-8'), password_hash):
         login_limiter.record()
         return None, "Invalid credentials."
+    if write:
+        from flasky.services.revisions import lock_vault
+
+        lock_vault(user)
+        if user.password != password_hash:
+            return None, "Invalid credentials."
     return user, None
 
 
@@ -76,7 +83,7 @@ def get_note_external_api():
 @external_api_bp.route("/add-note", methods=['POST'])
 def add_note_external_api():
     data = request.get_json()
-    user, err = _authenticate_user(data)
+    user, err = _authenticate_user(data, write=True)
     if err:
         return jsonify(success=False, reason=err)
     title = data.get('title', '')
@@ -93,7 +100,7 @@ def add_note_external_api():
 @external_api_bp.route("/edit-note", methods=['POST'])
 def edit_note_external_api():
     data = request.get_json()
-    user, err = _authenticate_user(data)
+    user, err = _authenticate_user(data, write=True)
     if err:
         return jsonify(success=False, reason=err)
     note_id = data.get('note-id')

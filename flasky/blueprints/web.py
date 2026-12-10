@@ -150,6 +150,27 @@ def api_auth_salt():
     return jsonify(key_salt=user.key_salt)
 
 
+def _revoke_offline_session():
+    from flasky.services import revisions
+
+    if g.user is not None and session.get("offline_session"):
+        vault = revisions.lock_vault(g.user)
+        revisions.revoke_session(vault, session["offline_session"])
+        db.session.commit()
+
+
+def _start_login(user, vault):
+    from flasky.services import revisions
+
+    sid = revisions.create_session(vault)
+    user_id = user.id
+    db.session.commit()
+    session.clear()
+    session["user_id"] = user_id
+    session["offline_session"] = sid
+    session.permanent = True
+
+
 @web_bp.route("/api/auth/login", methods=["POST"])
 def api_auth_login():
     """E2EE login: accepts auth_key (derived hash)."""
@@ -175,13 +196,19 @@ def api_auth_login():
         login_limiter.record()
         return jsonify(success=False, reason="Invalid credentials."), 401
 
-    session.clear()
-    session["user_id"] = user.id
-    session.permanent = True
+    from flasky.services import revisions
+
+    password_hash = user.password
+    _revoke_offline_session()
+    vault = revisions.lock_vault(user)
+    if user.password != password_hash:
+        return jsonify(success=False, reason="Invalid credentials."), 401
+    encrypted_key = user.encrypted_symmetric_key
+    _start_login(user, vault)
 
     return jsonify(
         success=True,
-        encrypted_sym_key=user.encrypted_symmetric_key,
+        encrypted_sym_key=encrypted_key,
     )
 
 
@@ -205,6 +232,10 @@ def api_auth_change_password():
         new_recovery_key_hash=data.get("new_recovery_key_hash"),
         new_key_salt=data.get("new_key_salt"),
     )
+    if session.get("offline_session"):
+        from flasky.services import revisions
+
+        _start_login(g.user, revisions.lock_vault(g.user))
     return jsonify(success=True)
 
 
@@ -259,13 +290,10 @@ def api_auth_recover():
     )
     if not user:
         return jsonify(success=False, reason="Recovery failed."), 400
-    if data.get("new_key_salt"):
-        user.key_salt = data["new_key_salt"]
-    db.session.commit()
+    from flasky.services import revisions
 
-    session.clear()
-    session["user_id"] = user.id
-    session.permanent = True
+    _revoke_offline_session()
+    _start_login(user, revisions.lock_vault(user))
 
     return jsonify(success=True)
 
@@ -321,12 +349,23 @@ def before_request():
             url = request.url.replace("http://", "https://", 1)
             code = 301
             return redirect(url, code=code)
+    from flasky.blueprints.offline_shell import public_asset
+
+    if public_asset(request.path):
+        return
     session.modified = True
     g.user = None
     if "user_id" in session:
         user = User.query.filter_by(id=session["user_id"]).first()
         if user is not None:
-            if user.id == session["user_id"]:
+            if session.get("offline_session"):
+                from flasky.offline_models import Vault
+                from flasky.services.revisions import valid_session
+
+                vault = db.session.get(Vault, user.id)
+                if vault is not None and valid_session(vault):
+                    g.user = user
+            else:
                 g.user = user
 
     # CSRF validation for state-changing requests
@@ -344,6 +383,7 @@ def before_request():
             if (
                 not csrf_token
                 or not header_token
+                or not header_token.isascii()
                 or not secrets.compare_digest(csrf_token, header_token)
             ):
                 return jsonify(error="CSRF token missing or invalid."), 403
@@ -649,6 +689,9 @@ def settings_page():
             return redirect(url_for("web.settings_page") + "?saved=1")
         elif "revoke-api-token" in request.form:
             token_id = request.form.get("token-id")
+            from flasky.services.revisions import lock_vault
+
+            lock_vault(g.user)
             token = ApiToken.query.filter_by(id=token_id, user_id=g.user.id).first()
             if token:
                 db.session.delete(token)
@@ -721,6 +764,9 @@ def settings_page():
             set_setting(g.user, "ai_research_max_rounds", max_rounds)
             db.session.commit()
         elif "resolve-conflict" in request.form:
+            from flasky.services.revisions import lock_vault
+
+            vault = lock_vault(g.user)
             conflict_id = request.form.get("conflict-id")
             resolution = request.form.get("resolution")
             conflict = SyncConflict.query.filter_by(
@@ -736,11 +782,11 @@ def settings_page():
                         if resolution == "local":
                             update_note(g.user, note.id,
                                         title=conflict.local_title,
-                                        content=conflict.local_content)
+                                        content=conflict.local_content, commit=False, vault=vault)
                         else:
                             update_note(g.user, note.id,
                                         title=conflict.server_title,
-                                        content=conflict.server_content)
+                                        content=conflict.server_content, commit=False, vault=vault)
                 conflict.resolved = True
                 db.session.commit()
     if is_fragment:
@@ -787,7 +833,8 @@ def login_page():
 @web_bp.route("/logout")
 @login_required_page
 def logout():
-    session.pop("user_id", None)
+    _revoke_offline_session()
+    session.clear()
     return redirect(url_for("web.login_page"))
 
 

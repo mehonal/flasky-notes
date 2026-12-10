@@ -902,48 +902,30 @@ def create_note_from_ai():
         return err
     data = request.get_json(silent=True) or {}
     source = data.get("source", "")
-    title = (data.get("title") or "").strip()
-    content = (data.get("content") or "").strip()
-
-    if source == "message":
+    note_title, note_content = data.get("title"), data.get("content")
+    if source not in ("message", "conversation", "custom"):
+        return jsonify(error="source must be 'message', 'conversation', or 'custom'."), 400
+    if source == "message" or "message_id" in data:
         message_id = data.get("message_id")
         if not message_id:
             return jsonify(error="message_id is required."), 400
-        msg = AiMessage.query.filter_by(id=message_id).first()
-        if not msg or msg.conversation.user_id != g.user.id:
+        msg = AiMessage.query.join(AiConversation).filter(
+            AiMessage.id == message_id, AiConversation.user_id == g.user.id
+        ).first()
+        if not msg:
             return jsonify(error="Message not found."), 404
-        if content:
-            note_content = content
-            note_title = title or content[:100].split("\n")[0] or "AI Chat Note"
-        else:
-            note_content = msg.content
-            note_title = title or msg.content[:100].split("\n")[0] or "AI Chat Note"
-
-    elif source == "conversation":
+    if source == "conversation" or "conversation_id" in data:
         conv_id = data.get("conversation_id")
         if not conv_id:
             return jsonify(error="conversation_id is required."), 400
-        conv = AiConversation.query.filter_by(id=conv_id, user_id=g.user.id).first()
-        if not conv:
+        if not AiConversation.query.filter_by(id=conv_id, user_id=g.user.id).first():
             return jsonify(error="Conversation not found."), 404
-        if not content:
-            return jsonify(
-                error="Content is required for conversation export. Send the assembled conversation text as content."
-            ), 400
-        note_title = title or conv.title or "AI Chat Export"
-        note_content = content
-
-    elif source == "custom":
-        if not content:
-            return jsonify(error="content is required."), 400
-        note_title = title or "AI Chat Note"
-        note_content = content
-
-    else:
-        return jsonify(error="source must be 'message', 'conversation', or 'custom'."), 400
 
     from flasky.services.notes import create_note
+    from flasky.services.revisions import ciphertext
 
+    if not note_title or not note_content or not all(map(ciphertext, (note_title, note_content))):
+        return jsonify(error="Encrypted title and content are required."), 400
     note = create_note(g.user, note_title, note_content, None)
     return jsonify(success=True, note_id=note.id, title=note_title)
 

@@ -111,6 +111,26 @@ gunicorn --bind YOUR.SERVER.IP.ADDR wsgi:app
 
 See `.env.example`.
 
+### Optional offline mode
+
+Offline mode adds encrypted text-note editing, search, and recovery in a single
+browser profile. Enroll from **Settings → Offline mode** on HTTPS or a trusted
+local origin. Enrollment verifies the current vault password and downloads the
+editor and encrypted vault. Edits checkpoint on the device. With autosave off,
+use **Save** to release a checkpoint for sync. Attachment files, folder
+administration, AI, and agenda still require a connection.
+
+Deploy the database migration with enrollment and sync disabled first. Set
+`OFFLINE_HISTORY_KEY` to a separate, private 32-byte value encoded as hex
+before enabling either capability. Keep that key with the database backups.
+Set `OFFLINE_ENROLLMENT=1` and `OFFLINE_SYNC=1` to enable the features. To
+limit rollout, set `OFFLINE_VAULT_ALLOWLIST` to comma-separated vault UUIDs.
+Unset the two switches to pause enrollment and sync while continuing to
+record revisions and retain accrued recovery history.
+
+The [offline specification](docs/offline-mode.md) lists the protocol, storage
+limits, and release verification matrix.
+
 # Compatibility
 
 Flasky Notes has been tested primarily on Ubuntu using a Firefox browser, but should be compatible with all devices and operating systems that can run a browser that is up-to-date.

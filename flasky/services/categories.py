@@ -5,6 +5,7 @@ affected categories from the client.
 """
 from flasky import db
 from flasky.models import UserNoteCategory, UserNote
+from flasky.services import notes, revisions
 
 
 class CategoryNotFound(LookupError):
@@ -19,9 +20,7 @@ def get_or_create_default_category(user):
     """
     cat = user.get_default_category()
     if cat is None:
-        cat = UserNoteCategory(user_id=user.id, name="")
-        db.session.add(cat)
-        db.session.commit()
+        cat = create_category(user, "", commit=False)
     return cat
 
 
@@ -30,76 +29,74 @@ get_or_create_main_category = get_or_create_default_category
 
 
 def _get_category(user, category_id):
-    cat = UserNoteCategory.query.filter_by(id=category_id, user_id=user.id).first()
+    cat = UserNoteCategory.query.filter_by(id=category_id, user_id=user.id).populate_existing().first()
     if cat is None:
         raise CategoryNotFound(category_id)
     return cat
 
 
-def create_category(user, name):
-    cat = UserNoteCategory(user_id=user.id, name=name)
+def create_category(user, name, *, commit=True, vault=None):
+    vault = vault if vault is not None else revisions.lock_vault(user)
+    cat = UserNoteCategory(id=revisions.allocate_id("folder"), user_id=user.id, name=name)
     db.session.add(cat)
-    db.session.commit()
+    revisions.record_change(vault, "folder", cat.id)
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return cat
 
 
 def rename_category(user, category_id, renames):
+    vault = revisions.lock_vault(user)
     _get_category(user, category_id)
     if not renames:
         raise ValueError("renames is required (encrypted folder names)")
-    for r in renames:
-        cat = UserNoteCategory.query.filter_by(id=r["id"], user_id=user.id).first()
+    for rename in renames:
+        cat = UserNoteCategory.query.filter_by(id=rename["id"], user_id=user.id).first()
         if cat:
-            cat.name = r["name"]
+            cat.name = rename["name"]
+            revisions.record_change(vault, "folder", cat.id)
     db.session.commit()
 
 
-def move_category(user, category_id, renames):
-    cat = UserNoteCategory.query.filter_by(id=category_id).first()
-    if not cat or cat.user != user:
-        raise CategoryNotFound(category_id)
-    if not renames:
-        raise ValueError("renames is required (encrypted folder names)")
-    for r in renames:
-        c = UserNoteCategory.query.filter_by(id=r["id"], user_id=user.id).first()
-        if c:
-            c.name = r["name"]
-    db.session.commit()
+move_category = rename_category
 
 
 def delete_category(user, category_id):
+    vault = revisions.lock_vault(user)
     cat = _get_category(user, category_id)
     default = get_or_create_default_category(user)
     if cat.id == default.id:
         raise ValueError("Cannot delete your default folder")
-    for note in UserNote.query.filter_by(category_id=category_id):
-        note.category_id = default.id
-    db.session.commit()
+    for note in UserNote.query.filter_by(userid=user.id, category_id=category_id):
+        notes.update_note(user, note.id, category=default.id, commit=False, vault=vault)
+    revisions.record_change(vault, "folder", cat.id, deleted=True)
     db.session.delete(cat)
     db.session.commit()
 
 
-def set_category_icon(user, category_id, icon, icon_color):
+def _update_metadata(user, category_id, **fields):
+    vault = revisions.lock_vault(user)
     cat = _get_category(user, category_id)
-    cat.icon = icon
-    cat.icon_color = icon_color
+    for field, value in fields.items():
+        setattr(cat, field, value)
+    head = db.session.get(revisions.OfflineHead, (user.id, "folder", cat.id))
+    revisions.record_change(vault, "folder", cat.id, verified=bool(head and head.verified))
     db.session.commit()
     return cat
+
+
+def set_category_icon(user, category_id, icon, icon_color):
+    return _update_metadata(user, category_id, icon=icon, icon_color=icon_color)
 
 
 def set_default_note_icon(user, category_id, icon, icon_color):
-    cat = _get_category(user, category_id)
-    cat.default_note_icon = icon
-    cat.default_note_icon_color = icon_color
-    db.session.commit()
-    return cat
+    return _update_metadata(user, category_id, default_note_icon=icon, default_note_icon_color=icon_color)
 
 
 def set_folder_template(user, category_id, template_id):
-    cat = _get_category(user, category_id)
-    cat.default_template_id = template_id
-    db.session.commit()
-    return cat
+    return _update_metadata(user, category_id, default_template_id=template_id)
 
 
 def sidebar_tree_data(user):
