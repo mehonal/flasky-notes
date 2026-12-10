@@ -115,8 +115,6 @@ def sync_update_note(note_id):
         return jsonify(error="Note not found"), 404
     except NotOwner:
         return jsonify(error="Note not found"), 404
-    except ValueError:
-        return jsonify(error="Invalid destination folder"), 400
     return jsonify({
         "id": note.id,
         "title": note.title,

@@ -49,19 +49,17 @@ def save_note(data):
         category = int(category)
     except (ValueError, TypeError):
         pass
+    if note_id == 0:
+        note = notes_service.create_note(
+            g.user, title, content, category,
+            properties=properties, icon=icon, icon_color=icon_color,
+        )
+        return jsonify(success=True, note=note.return_json())
     try:
-        if note_id == 0:
-            note = notes_service.create_note(
-                g.user, title, content, category,
-                properties=properties, icon=icon, icon_color=icon_color,
-            )
-        else:
-            note = notes_service.update_note(
-                g.user, note_id, title=title, content=content, category=category,
-                properties=properties, icon=icon, icon_color=icon_color,
-            )
-    except ValueError as exc:
-        return jsonify(success=False, reason=str(exc)), 400
+        note = notes_service.update_note(
+            g.user, note_id, title=title, content=content, category=category,
+            properties=properties, icon=icon, icon_color=icon_color,
+        )
     except NoteNotFound:
         return jsonify(success=False, reason="Note does not exist.")
     except NotOwner:

@@ -312,17 +312,9 @@
             return contentDiv;
         }
 
-        async function createNoteFromAi(title, content, source) {
-            var payload = source || { source: 'custom' };
-            try {
-                var key = FlaskyE2EE.getKey();
-                if (!key) throw new Error('Vault is locked.');
-                payload.title = await FlaskyCrypto.encrypt(title, key);
-                payload.content = await FlaskyCrypto.encrypt(content, key);
-            } catch (e) {
-                alert('Unlock the vault to encrypt this note.');
-                return;
-            }
+        async function createNoteFromAi(title, content) {
+            var payload = { source: 'custom', title: title, content: content };
+            if (isEncrypted) { try { payload.title = await encryptIfNeeded(title); payload.content = await encryptIfNeeded(content); } catch (e) { alert('Failed to encrypt note content.'); return; } }
             fetch('/ai/api/create_note', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() }, body: JSON.stringify(payload) })
                 .then(function (r) { return r.json(); }).then(function (data) { if (data.success) showNoteToast('Note created: ', data.note_id, title); else alert(data.error || 'Failed to create note.'); }).catch(function () { alert('Failed to create note.'); });
         }
@@ -337,7 +329,7 @@
 
         function createNoteFromMessage(content, messageId) {
             var title = content.split('\n')[0].substring(0, 100); title = title.replace(/^#+\s*/, '').trim() || 'AI Chat Note';
-            createNoteFromAi(title, content, messageId ? { source: 'message', message_id: messageId } : null);
+            createNoteFromAi(title, content);
         }
 
         function exportConversationToNote() {
@@ -346,7 +338,7 @@
             for (var i = 0; i < localMessages.length; i++) { var m = localMessages[i]; lines.push('**' + (m.role === 'user' ? 'You' : 'AI') + ':** ' + m.content); }
             var content = lines.join('\n\n---\n\n');
             if (!content) { alert('No messages to export.'); return; }
-            (currentConvData && currentConvData.title ? decryptIfNeeded(currentConvData.title) : Promise.resolve(null)).then(function (dec) { createNoteFromAi(dec || 'AI Chat Export', content, { source: 'conversation', conversation_id: conversationId }); });
+            (currentConvData && currentConvData.title ? decryptIfNeeded(currentConvData.title) : Promise.resolve(null)).then(function (dec) { createNoteFromAi(dec || 'AI Chat Export', content); });
         }
         bind(panelExportBtn, 'click', exportConversationToNote);
 

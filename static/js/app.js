@@ -804,17 +804,7 @@ async function _findAttachmentInNotes(filename) {
     }
 })();
 
-window._flaskyBeforeLeaveEditor = async function () {
-    if (!isDirty) return true;
-    await new Promise(resolve => saveNote(resolve));
-    return !isDirty;
-};
-
 function loadNote(id, category, categoryId) {
-    if (window.FlaskyOfflineBridge?.canOpen()) {
-        window.FlaskyOfflineBridge.enterEditor('/note/' + id);
-        return;
-    }
     clearTimeout(autoSaveTimer);
     if (window.FlaskyTTS && FlaskyTTS.isSpeaking()) FlaskyTTS.stop();
 
@@ -7076,15 +7066,16 @@ function aiAddMessage(role, content, doRender, messageId) {
 
 async function aiCreateNoteFromMessage(content, messageId) {
     var title = content.split('\n')[0].substring(0, 100).replace(/^#+\s*/, '').trim() || 'AI Chat Note';
-    var payload = messageId ? { source: 'message', message_id: messageId } : { source: 'custom' };
-    try {
-        var key = FlaskyE2EE.getKey();
-        if (!key) throw new Error('Vault is locked.');
-        payload.title = await FlaskyCrypto.encrypt(title, key);
-        payload.content = await FlaskyCrypto.encrypt(content, key);
-    } catch (e) {
-        alert('Unlock the vault to encrypt this note.');
-        return;
+    var payload = { source: 'custom', title: title, content: content };
+    var isE2EE = typeof FlaskyE2EE !== 'undefined' && FlaskyE2EE.isEncrypted();
+    if (isE2EE) {
+        try {
+            payload.title = await FlaskyE2EE.encryptField(title);
+            payload.content = await FlaskyE2EE.encryptField(content);
+        } catch(e) {
+            alert('Failed to encrypt note content.');
+            return;
+        }
     }
     fetch('/ai/api/create_note', {
         method: 'POST',

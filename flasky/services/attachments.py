@@ -173,9 +173,6 @@ def rename_attachment(user, attachment_id, new_filename, note_updates):
 
     Returns `(attachment, updated_note_ids)`.
     """
-    from flasky.services.revisions import lock_vault
-
-    vault = lock_vault(user)
     a = get_attachment(user, attachment_id)
     old_disk = a.disk_path()
     data = None
@@ -187,7 +184,7 @@ def rename_attachment(user, attachment_id, new_filename, note_updates):
     for upd in note_updates:
         note_id = upd.get("note_id", upd.get("noteId"))
         notes_service.update_note(
-            user, note_id, content=upd["content"], commit=False, vault=vault
+            user, note_id, content=upd["content"], commit=False
         )
         updated_ids.append(note_id)
     db.session.commit()

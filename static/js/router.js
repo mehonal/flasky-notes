@@ -171,9 +171,6 @@
     }
 
     async function navigate(path, opts) {
-        if (isNoteLink(path) && window.FlaskyOfflineBridge?.canOpen()) {
-            return window.FlaskyOfflineBridge.enterEditor(path.split('?')[0]);
-        }
         opts = opts || {};
         if (isNoteLink(path)) {
             var match = path.match(NOTE_PATH_RE);

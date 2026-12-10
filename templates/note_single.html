@@ -57,13 +57,7 @@
     <style nonce="{{ csp_nonce() }}">:root { --font-size: {{ font_size or 15 }}px; {% if ui_settings.font %}--editor-font: {{ ui_settings.font }};{% endif %} }</style>
     {% include '_custom_theme.html' %}
 </head>
-<body data-encrypted="true" data-vault="{{ offline_vault_id }}">
-    <script defer src="{{ url_for('static', filename='offline/account.js') }}"></script>
-    {% if offline_offer %}
-    <script defer src="{{ url_for('static', filename='offline/store.js') }}"></script>
-    <script defer src="{{ url_for('static', filename='offline/sync.js') }}"></script>
-    <script defer src="{{ url_for('static', filename='offline/bridge.js') }}"></script>
-    {% endif %}
+<body data-encrypted="true">
     {% if encrypted_note_data %}
     <script type="application/json" id="encrypted-note-data">{{ encrypted_note_data|safe }}</script>
     {% endif %}

@@ -1,5 +1,5 @@
 {# Unlock view — rendered inside the SPA shell when the symmetric key is
-   unavailable in this document. The user re-enters their password to
+   missing from sessionStorage. The user re-enters their password to
    re-derive the KEK and unwrap the stored symmetric key. No server call
    is needed (the wrapped key + salt are injected below). #}
 <div class="unlock-view" id="unlock-root">
